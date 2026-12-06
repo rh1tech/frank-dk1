@@ -10,9 +10,17 @@ game's files on the microSD card. Built on
 | Board | `BOARD` | Tested |
 |---|---|---|
 | FRANK M2 (Murmulator 2.0) | `M2` | yes |
-| FRANK Next rev A (the master) | `NA` | built, not run |
-| FRANK Nano | `FN` | built, not run |
-| FRANK Next rev B, Olimex RP2350pc, UKTailwind Pico Computer 3 | `NB`, `OL`, `TW` | not yet built |
+| FRANK Nano | `FN` | yes |
+| FRANK Zero | `FZ` | built, not run |
+| FRANK Next rev A, rev B (the master) | `NA`, `NB` | built, not run |
+| Olimex RP2350pc | `OL` | built, not run |
+| UKTailwind Pico Computer 3 | `TW` | built, not run |
+
+The images are on the
+[releases page](https://github.com/rh1tech/frank-dk1/releases):
+`<board>_frank-dk1_1_00.uf2`. The keyboard and mouse go on the native USB
+port (its console on the UART), on the FRANK Nano and FRANK Zero on the
+PIO-USB port (the console on the native USB).
 
 ![Welcome screen](screenshots/welcome.png)
 ![Main menu](screenshots/main_menu.png)
@@ -30,7 +38,7 @@ The frames as the board sends them over HDMI (the M2, a USB capture stick).
 | Memory | 520 KB SRAM, 8 MB PSRAM (168 MHz), 16 MB flash (126 MHz) |
 | Video | 640×480@60 HDMI (HSTX): the menus 640×480, the game 320×200 doubled |
 | Sound | 44.1 kHz stereo over HDMI (or the board's I2S DAC): effects and speech, the CD's music, the films' sound |
-| Input | USB keyboard and mouse (the HID builds) |
+| Input | USB keyboard and mouse |
 | Data | a KeeperFX 1.4.0 installation with your Dungeon Keeper CD's files, in `/keeper` on the card |
 
 Measured on the M2: the first level at 28–29 frames a second, the game's
@@ -62,8 +70,8 @@ logic at its full 20 turns a second; the menus at about 15.
    It writes `music/keeper02.fdm` .. `keeper07.fdm` (36 MB): the CD's audio
    tracks as 22050 Hz stereo ADPCM, streamed from the card while the game
    plays.
-4. **Flash** your board's UF2: hold BOOTSEL, plug in, copy the UF2 to the
-   drive.
+4. **Flash** your board's UF2 (the releases page): hold BOOTSEL, plug in,
+   copy the UF2 to the drive.
 
 With the card in the board, `tools/put.py FILE... DEST` copies files onto it
 over the USB console (the dev builds) at about 550 KB/s.
@@ -155,7 +163,7 @@ tools/prof.py LOG      # a "prof" sample dump as a table of functions
 
 ## Not yet
 
-- The other boards run (built for NA and FN, not run; NB, OL, TW not built).
+- The FRANK Zero, the FRANK Next, the Olimex and the UKTailwind run (built, not run yet).
 - Both cores rendering the view (the textured spans are a quarter of a frame).
 - A mod's own music and speech (OGG/MP3 files); multiplayer.
 

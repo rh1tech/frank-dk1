@@ -6,10 +6,10 @@
 # The engine (keeperfx/) is KeeperFX v1.4.0, GPL-2.0 (keeperfx/LICENSE).
 # The board code is frank-sdk's (the frank-sdk submodule).
 #
-# ./build.sh BOARD   (BOARD: M2 NA NB OL TW FN; FRANK_SDK may point at another frank-sdk)
+# ./build.sh BOARD   (BOARD: M2 NA NB OL TW FN FZ; FRANK_SDK may point at another frank-sdk)
 cmake_minimum_required(VERSION 3.19)
 
-set(DK_BOARDS M2 NA NB OL TW FN)
+set(DK_BOARDS M2 NA NB OL TW FN FZ)
 set(FRANK_BOARD "M2" CACHE STRING "Board: ${DK_BOARDS}")
 string(TOUPPER "${FRANK_BOARD}" FRANK_BOARD)
 if(NOT FRANK_BOARD IN_LIST DK_BOARDS)
