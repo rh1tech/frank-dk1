@@ -1,0 +1,15 @@
+# the dotted line: menu, New Game, the red flag, the level (tools/play.sh)
+0 echo boot; the intro is skipped with a key
++15000 key space
++3000 key space
++3000 key space
++2000 waitfor 120 menus level 0 turn 0 view 0 frontend 1
++2000 snap menu
++500 mouse 320 115
++500 click l 320 115
++6000 snap landview
++500 mouse 320 203
++1500 click l 320 203
++5000 waitfor 90 game level 1 turn [1-9]
++3000 snap level
++500 quit

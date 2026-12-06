@@ -1,0 +1,182 @@
+# frank-dk1
+
+Dungeon Keeper (Bullfrog, 1997) for the FRANK RP2350 boards: KeeperFX 1.4.0,
+the open-source remake of the game's code, on a single RP2350 with 8 MB of
+PSRAM. The menus at 640×480, the game at 320×200, on HDMI; the sound effects,
+the speech, the CD's music and the intro film; a USB keyboard and mouse; the
+game's files on the microSD card. Built on
+[frank-sdk](https://github.com/rh1tech/frank-sdk).
+
+| Board | `BOARD` | Tested |
+|---|---|---|
+| FRANK M2 (Murmulator 2.0) | `M2` | yes |
+| FRANK Next rev A (the master) | `NA` | built, not run |
+| FRANK Nano | `FN` | built, not run |
+| FRANK Next rev B, Olimex RP2350pc, UKTailwind Pico Computer 3 | `NB`, `OL`, `TW` | not yet built |
+
+![Welcome screen](screenshots/welcome.png)
+![Main menu](screenshots/main_menu.png)
+![The campaign map](screenshots/campaign_map.png)
+![Loading a level](screenshots/loading.png)
+![The first level](screenshots/level.png)
+![Board settings in a level (F12)](screenshots/settings_level.png)
+![Board settings in the menus (F12)](screenshots/settings_menu.png)
+
+The frames as the board sends them over HDMI (the M2, a USB capture stick).
+
+| | |
+|---|---|
+| CPU | RP2350B at 504 MHz (1.65 V), both cores |
+| Memory | 520 KB SRAM, 8 MB PSRAM (168 MHz), 16 MB flash (126 MHz) |
+| Video | 640×480@60 HDMI (HSTX): the menus 640×480, the game 320×200 doubled |
+| Sound | 44.1 kHz stereo over HDMI (or the board's I2S DAC): effects and speech, the CD's music, the films' sound |
+| Input | USB keyboard and mouse (the HID builds) |
+| Data | a KeeperFX 1.4.0 installation with your Dungeon Keeper CD's files, in `/keeper` on the card |
+
+Measured on the M2: the first level at 28–29 frames a second, the game's
+logic at its full 20 turns a second; the menus at about 15.
+
+## Installing
+
+1. **The game's files.** Copy a KeeperFX 1.4.0 installation (`keeperfx.cfg`,
+   `fxdata/`, `campgns/`, ...) to `/keeper` on the card, and your Dungeon
+   Keeper CD's (or GOG's) files beside it: `DATA`, `LDATA`, `LEVELS`, `SOUND`.
+   The welcome screen checks for them and says which file is missing.
+2. **The sound,** converted once on a computer (Python 3, nothing else; about
+   10 s):
+
+   ```
+   tools/convert_sound.py /Volumes/FRANK/keeper
+   ```
+
+   It writes `sound/sound.fdk` (about 7 MB) and `sound/speech_*.fdk`: 4-bit
+   ADPCM at 11025 Hz, which the board copies into its flash on first use and
+   plays from there. Without them the game is silent.
+3. **The music,** from an image of your CD (Nero `.nrg`, or a `.cue` with its
+   `.bin`; about a minute):
+
+   ```
+   tools/extract_music.py "Dungeon Keeper.nrg" /Volumes/FRANK/keeper
+   ```
+
+   It writes `music/keeper02.fdm` .. `keeper07.fdm` (36 MB): the CD's audio
+   tracks as 22050 Hz stereo ADPCM, streamed from the card while the game
+   plays.
+4. **Flash** your board's UF2: hold BOOTSEL, plug in, copy the UF2 to the
+   drive.
+
+With the card in the board, `tools/put.py FILE... DEST` copies files onto it
+over the USB console (the dev builds) at about 550 KB/s.
+
+`/keeper/args.txt` holds KeeperFX's command line, one line (`-nointro`, or
+`-level 1` to start in a level). The intro film plays at each start; any key
+or mouse button skips it.
+
+**Board settings** (F12, in the menus or in a level): the mouse's speed and
+its up and down, the music's and the effects' volume, the sound output (HDMI
+or the I2S DAC), a restart (asked twice). Arrow keys and Enter, or the mouse:
+`<` and `>` beside a value lower and raise it, a left click on its row raises
+it, a right click lowers it, the wheel too. The mouse settings are kept in
+`/keeper/frank.cfg`, the volumes in the game's own settings.
+
+**The USB port.** The M2's port powers devices poorly: a 2.4 GHz mouse
+receiver behind a keyboard's hub dropped off the bus. If a device misbehaves,
+a self-powered USB hub between the board and it helps.
+
+## Building
+
+Pico SDK 2.2 (`~/pico/pico-sdk` or `PICO_SDK_PATH`), the Arm GNU toolchain 14,
+CMake, Ninja, Python 3.
+
+```
+./build.sh M2          # dev build: the console on the native USB (CDC); build-m2/
+./build.sh M2 -hid     # the native USB hosts a keyboard and mouse, no console; build-m2-hid/
+./build.sh M2 -uart    # the console on the UART
+tools/b.sh M2          # the dev build, quietly: errors and memory use only
+./flash.sh M2 [image]  # ~BOOT~ over the console, then picotool
+```
+
+`-DFRANK_CONSOLE=uart -DFRANK_USB_HOST=native` (configured by hand) gives a
+keyboard-and-mouse build with its console on UART0 (GPIO0/1): the bench's
+debug probe reads it, and `~BOOT~` still works. On the M2 those pins are the
+PS/2 mouse's, which is off in that build.
+
+## How it works
+
+- **The engine** is KeeperFX v1.4.0 (`keeperfx/`), every change marked
+  `frank-dk1:` inside `#ifdef FRANK_DK1` and listed in MODIFICATIONS.md
+  (`tools/check-mods.sh`). Its limits go back to Dungeon Keeper's own (85×85
+  maps, 2048+512 things, 256 creatures, DK's view distance, config tables at
+  about twice what the game defines): the game state is 3.8 MB instead of
+  KeeperFX's 51 MB. Single player only: no network play, no Lua (only mods
+  and custom maps use it).
+- **Memory.** The engine's data in PSRAM (6 MB static, the rest heap), the
+  rasterisers and the view renderer in SRAM. The level's textures, the sound
+  banks and the converted sound live in a mirror in the flash
+  (`src/port/kfx_flash.c`), read in place; the creature sprites (13 MB) go
+  through a bounded LRU cache (`src/port/kfx_sprcache.c`). Core 0's stack has
+  a hardware limit (MSPLIM): an overflow faults with its function named in
+  the crash report instead of overwriting the heap.
+- **Video** (`src/port/kfx_video.c`, `fsdl2.c`). Core 1 turns each line of
+  the 8-bit frame into HDMI pixels through the palette. The game's 320×200
+  frame is drawn and shown from SRAM; the menus' 640×480 is drawn in PSRAM
+  and shown in two halves: its even rows from SRAM, its odd rows from PSRAM,
+  read ahead of the beam by core 1's main loop (a DMA from PSRAM stalled the
+  HDMI's own DMA; the XIP stream engine starved behind core 0).
+- **Sound** (`src/port/kfx_sound.c`). 32 voices of ADPCM from the flash, the
+  CD music streamed from the card, the films' sound, all mixed on core 1 at
+  44.1 kHz into frank-sdk's audio ring (HDMI or I2S).
+- **The films** (`src/port/kfx_movie.cpp`): the CD's Smacker files decoded as
+  they are read from the card (libsmackerdec), their Huffman tables (1.8 MB
+  for the intro) in a part of the game state unused outside a level.
+- **The firmware's own screens:** the welcome screen with the boot's checks
+  and errors (`src/port/kfx_shell.c`, all of it drawn by code), the progress
+  bars over loading and flash copies (`kfx_progress.c`), the board settings
+  drawn with the game's own box and fonts (`kfx_settings.c`).
+- **USB** (frank-sdk): a mouse is read by its report descriptor (16-bit axes,
+  report IDs, more buttons; `drivers/input/usbhid/hid_mouse.c`), and a hung
+  enumeration restarts the USB host instead of leaving the mouse dead.
+
+## Development and testing
+
+The dev build's console (`~C help~` lists its commands) reports the heaps,
+the frame rate, the sound, the USB devices and more; `tools/play.py SCRIPT`
+plays a test script through it (keys, mouse moves and clicks, waits on the
+game's state, HDMI frames and sound measured by the bench's capture stick):
+`tools/scripts/repro_line.txt` goes from the main menu to the first level,
+`tools/scripts/screenshots.txt` took the pictures above.
+
+```
+tools/scan.py          # compile every engine source for the board, no link
+tools/sizes.py [STRUCT] # the engine's structs' sizes on the board
+tools/check-mods.sh    # the marking of keeperfx/ against v1.4.0, MODIFICATIONS.md
+tools/prof.py LOG      # a "prof" sample dump as a table of functions
+```
+
+## Not yet
+
+- The other boards run (built for NA and FN, not run; NB, OL, TW not built).
+- Both cores rendering the view (the textured spans are a quarter of a frame).
+- A mod's own music and speech (OGG/MP3 files); multiplayer.
+
+## Credits
+
+- **Dungeon Keeper** © 1997 Bullfrog Productions / Electronic Arts. Dungeon
+  Keeper is a trademark of Electronic Arts. No game data is included: you
+  need your own copy.
+- **KeeperFX** by the KeeperFX team (github.com/dkfans/keeperfx), GPL-2.0:
+  the game's code, rewritten.
+- **libsmackerdec** by Barry Duncan, after FFmpeg's Smacker decoder by
+  Konstantin Shishkov, LGPL-2.1+ (via devilutionX and frank-diablo): the
+  films.
+- **centijson** by Martin Mitáš, MIT: the TOML and JSON configs.
+- **miniz** by Rich Geldreich, RAD Game Tools and Valve Software, MIT: zip.
+- **frank-sdk** (github.com/rh1tech/frank-sdk): the boards, video, sound,
+  input, storage; with the Raspberry Pi Pico SDK (BSD-3-Clause), TinyUSB
+  (MIT), FatFs (ChaN).
+- **frank-dk1** © 2026 Mikhail Matveev.
+
+## Licence
+
+GPL-2.0-or-later (LICENSE). KeeperFX is GPL-2.0 (keeperfx/LICENSE); centijson
+and miniz are MIT, libsmackerdec LGPL-2.1+ (third_party/).

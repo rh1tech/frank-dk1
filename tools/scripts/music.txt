@@ -1,0 +1,19 @@
+# the music in level 1, the effects muted: silence, then each of two
+# tracks, then paused; and the frame rate with the music on (tools/play.sh)
+0 waitfor 120 game level 1 turn [1-9]
++500 snd sfx 0
++500 snd music 0
++2000 audio 3 effects muted, no music
++500 snd music 3
++3000 audio 4 track 3
++500 perf
++5000 perf
++500 snd music 2
++3000 audio 4 track 2
++500 snd
++500 snd sfx 127
++2000 audio 4 track 2 and effects
++500 snd sfx 0
++500 snd music 0
++2000 audio 3 music stopped
++500 quit

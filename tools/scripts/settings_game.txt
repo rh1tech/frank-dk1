@@ -1,0 +1,9 @@
+# the board's settings in a level: open, close (the save), then the boot report
+0 reset
++1000 waitfor 120 game level 1 turn [1-9]
++2000 settings
++2000 snap settings_open
++500 settings
++5000 where
++500 bootinfo
++500 quit

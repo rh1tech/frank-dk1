@@ -1,0 +1,10 @@
+# from the land view: the first level's flag (after newgame.txt)
+0 where
++500 mouse 320 203
++1500 click l 320 203
++8000 snap loading
++40000 waitfor 60 game level 1 turn [1-9]
++2000 snap level
++500 perf
++5000 perf
++500 quit

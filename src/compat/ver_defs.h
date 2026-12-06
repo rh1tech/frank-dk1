@@ -1,0 +1,8 @@
+/* frank-dk1: KeeperFX's version header (generated from version.mk upstream) */
+#define VER_MAJOR   1
+#define VER_MINOR   4
+#define VER_RELEASE 0
+#define VER_BUILD   0
+#define VER_STRING  "1.4.0.0 frank-dk1"
+#define PACKAGE_SUFFIX "frank-dk1"
+#define GIT_REVISION "392c7eb"

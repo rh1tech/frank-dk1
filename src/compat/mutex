@@ -1,0 +1,19 @@
+// frank-dk1 — <mutex> on the board: newlib has no threads, so std::mutex is
+// missing; the engine runs on one thread there, a no-op lock does.
+// Copyright (c) 2026 Mikhail Matveev <xtreme@rh1.tech>
+// SPDX-License-Identifier: GPL-2.0-or-later
+#pragma once
+#include_next <mutex>
+#if !defined(_GLIBCXX_HAS_GTHREADS)
+namespace std {
+class mutex {
+public:
+    constexpr mutex() noexcept = default;
+    mutex(const mutex &) = delete;
+    mutex &operator=(const mutex &) = delete;
+    void lock() {}
+    bool try_lock() { return true; }
+    void unlock() {}
+};
+}
+#endif

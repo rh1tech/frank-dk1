@@ -1,0 +1,8 @@
+build*/
+release/
+.DS_Store
+__pycache__/
+build-*.log
+build/
+CLAUDE.md
+.mcp.json

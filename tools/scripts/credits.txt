@@ -1,0 +1,11 @@
+# the credits from the main menu (shift+G)
+0 waitfor 120 menus level 0 turn 0 view 0 frontend 1
++1000 keydown shift
++200 key g 200
++500 keyup shift
++4000 snap credits1
++4000 snap credits2
++500 where
++500 credits
++3000 credits
++500 quit

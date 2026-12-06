@@ -1,0 +1,22 @@
+# the README's screenshots (tools/play.sh): menus, settings, campaign map, loading, level
+0 echo boot; the intro skipped with a key
++15000 key space
++3000 key space
++3000 key space
++2000 waitfor 120 menus level 0 turn 0 view 0 frontend 1
++3000 snap main_menu
++500 settings
++2000 snap settings_menu
++500 settings
++2000 mouse 320 115
++500 click l 320 115
++7000 snap campaign_map
++500 mouse 320 203
++1500 click l 320 203
++9000 snap loading
++3000 waitfor 90 game level 1 turn [1-9]
++4000 snap level
++500 settings
++2000 snap settings_level
++500 settings
++1000 quit

@@ -1,0 +1,10 @@
+# the main menu's "Start New Game" (tools/play.sh)
+0 waitfor 300 menus level 0 turn 0 view 0 frontend 1
++2000 snap menu
++500 mouse 320 115
++500 click l 320 115
++4000 where
++500 snap after
++20000 where
++500 snap later
++500 quit

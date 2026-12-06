@@ -1,0 +1,7 @@
+# what the game does at turn 0 of level 1 (the wait before it runs)
+0 reset
++1000 waitfor 120 game level 1 turn 0
++3000 profpairs
++500 prof 3000000
++6000 where
++500 quit

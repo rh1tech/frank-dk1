@@ -1,0 +1,7 @@
+# the board's settings window over the main menu
+0 waitfor 120 menus level 0 turn 0 view 0 frontend 1
++1000 settings
++1500 snap settings
++500 settings
++1500 snap closed
++500 quit

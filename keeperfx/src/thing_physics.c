@@ -1,0 +1,965 @@
+/******************************************************************************/
+// Free implementation of Bullfrog's Dungeon Keeper strategy game.
+/******************************************************************************/
+/** @file thing_physics.c
+ *     Implementation of physics functions used for things.
+ * @par Purpose:
+ *     Functions to move things, with acceleration, speed and bouncing/sliding
+ *     on walls.
+ * @par Comment:
+ *     None.
+ * @author   Tomasz Lis
+ * @date     25 Mar 2009 - 02 Mar 2011
+ * @par  Copying and copyrights:
+ *     This program is free software; you can redistribute it and/or modify
+ *     it under the terms of the GNU General Public License as published by
+ *     the Free Software Foundation; either version 2 of the License, or
+ *     (at your option) any later version.
+ */
+/******************************************************************************/
+#include "pre_inc.h"
+#include "thing_physics.h"
+
+#include "globals.h"
+#include "bflib_basics.h"
+#include "thing_creature.h"
+#include "thing_effects.h"
+#include "thing_data.h"
+#include "thing_shots.h"
+#include "thing_stats.h"
+#include "thing_list.h"
+#include "thing_navigate.h"
+#include "creature_control.h"
+#include "config_creature.h"
+#include "config_terrain.h"
+#include "engine_camera.h"
+#include "map_data.h"
+#include "map_columns.h"
+#include "map_blocks.h"
+#include "map_utils.h"
+#include "game_legacy.h"
+#include "post_inc.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+/******************************************************************************/
+
+
+/******************************************************************************/
+
+void destroy_thing(struct Thing* thing)
+{
+    switch (thing->class_id)
+    {
+        case TCls_Door:
+        {
+            destroy_door(thing);
+            break;
+        }
+        case TCls_Effect:
+        {
+            destroy_effect_thing(thing);
+            break;
+        }
+        case TCls_Object:
+        {
+            destroy_object(thing);
+            break;
+        }
+        default:
+        {
+            delete_thing_structure(thing, 0);
+        }
+    }
+}
+
+TbBool thing_touching_floor(const struct Thing *thing)
+{
+    return (thing->floor_height == thing->mappos.z.val);
+}
+
+TbBool thing_touching_flight_altitude(const struct Thing *thing)
+{
+    if (thing->veloc_push_add.z.val != 0) {
+        return false;
+    }
+    int floor_height = get_floor_height_under_thing_at(thing, &thing->mappos);
+    return (thing->mappos.z.val >= floor_height + 16*NORMAL_FLYING_ALTITUDE/17)
+        && (thing->mappos.z.val <= floor_height + 19*NORMAL_FLYING_ALTITUDE/17);
+}
+
+TbBool thing_above_flight_altitude(const struct Thing* thing)
+{
+    int floor_height = get_floor_height_under_thing_at(thing, &thing->mappos);
+    return (thing->mappos.z.val > floor_height + 19 * NORMAL_FLYING_ALTITUDE / 17);
+}
+
+void slide_thing_against_wall_at(struct Thing *thing, struct Coord3d *pos, long blocked_flags)
+{
+  MapCoord x_thing;
+  MapCoord sizexy;
+  MapCoord x_pos;
+  MapCoord y_thing;
+  MapCoord y_pos;
+  switch ( blocked_flags )
+  {
+    case SlbBloF_WalledX:
+      x_thing = thing->mappos.x.val;
+      sizexy = thing_nav_sizexy(thing)/2;
+      x_pos = pos->x.val;
+      if ( x_pos != x_thing )
+      {
+        if ( x_pos > x_thing )
+        {
+          pos->x.val = ((x_pos + sizexy) & 0xFFFFFF00) - sizexy - 1;
+          return;
+        }
+        x_thing = (((x_pos - sizexy) & 0xFFFFFF00) + sizexy + COORD_PER_STL);
+      }
+      pos->x.val = x_thing;
+      break;
+    case SlbBloF_WalledY:
+      y_thing = thing->mappos.y.val;
+      sizexy =  thing_nav_sizexy(thing)/2;
+      y_pos = pos->y.val;
+      if ( y_thing != y_pos )
+      {
+        if ( y_thing < y_pos )
+        {
+          pos->y.val = ((y_pos + sizexy) & 0xFFFFFF00) - sizexy - 1;
+          return;
+        }
+        y_thing = (((y_pos - sizexy) & 0xFFFFFF00) + sizexy + COORD_PER_STL);
+      }
+      pos->y.val = y_thing;
+      break;
+    case SlbBloF_WalledX|SlbBloF_WalledY:
+      x_thing = thing->mappos.x.val;
+      sizexy =  thing_nav_sizexy(thing)/2;
+      x_pos = pos->x.val;
+      if ( x_pos != x_thing )
+      {
+        if ( x_pos <= x_thing )
+          x_thing = (((x_pos - sizexy) & 0xFFFFFF00) + sizexy + COORD_PER_STL);
+        else
+          x_thing = (((sizexy + x_pos) & 0xFFFFFF00) - sizexy - 1);
+      }
+      y_thing = thing->mappos.y.val;
+      y_pos = pos->y.val;
+      if ( y_pos != y_thing )
+      {
+        if ( y_pos <= y_thing )
+          y_thing = (((y_pos - sizexy) & 0xFFFFFF00) + sizexy + COORD_PER_STL);
+        else
+          y_thing = (((sizexy + y_pos) & 0xFFFFFF00) - sizexy - 1);
+      }
+      pos->x.val = x_thing;
+      pos->y.val = y_thing;
+      break;
+    case SlbBloF_WalledZ:
+      pos->z.val = push_thingz_against_wall_at(thing, pos);
+      break;
+    case SlbBloF_WalledZ|SlbBloF_WalledX:
+      x_thing = thing->mappos.x.val;
+      sizexy =  thing_nav_sizexy(thing)/2;
+      x_pos = pos->x.val;
+      if ( x_pos != x_thing )
+      {
+        if ( x_pos <= x_thing )
+          x_thing = (((x_pos - sizexy) & 0xFFFFFF00) + sizexy + COORD_PER_STL);
+        else
+          x_thing = (((sizexy + x_pos) & 0xFFFFFF00) - sizexy - 1);
+      }
+      pos->x.val = x_thing;
+      pos->z.val = push_thingz_against_wall_at(thing, pos);
+      break;
+    case SlbBloF_WalledZ|SlbBloF_WalledY:
+      y_thing = thing->mappos.y.val;
+      sizexy =  thing_nav_sizexy(thing)/2;
+      y_pos = pos->y.val;
+      if ( y_thing != y_pos )
+      {
+        if ( y_thing >= y_pos )
+          y_thing = (((y_pos - sizexy) & 0xFFFFFF00) + sizexy + COORD_PER_STL);
+        else
+          y_thing = (((y_pos + sizexy) & 0xFFFFFF00) - sizexy - 1);
+      }
+      pos->y.val = y_thing;
+      pos->z.val = push_thingz_against_wall_at(thing, pos);
+      break;
+    case SlbBloF_WalledX|SlbBloF_WalledY|SlbBloF_WalledZ:
+      x_thing = thing->mappos.x.val;
+      sizexy =  thing_nav_sizexy(thing)/2;
+      x_pos = pos->x.val;
+      if ( x_pos != x_thing )
+      {
+        if ( x_pos <= x_thing )
+          x_thing = (((x_pos - sizexy) & 0xFFFFFF00) + sizexy + COORD_PER_STL);
+        else
+          x_thing = (((sizexy + x_pos) & 0xFFFFFF00) - sizexy - 1);
+      }
+      y_pos = pos->y.val;
+      y_thing = thing->mappos.y.val;
+      if ( y_pos != y_thing )
+      {
+        if ( y_pos <= y_thing )
+          y_thing = (((y_pos - sizexy) & 0xFFFFFF00) + sizexy + COORD_PER_STL);
+        else
+          y_thing = (((sizexy + y_pos) & 0xFFFFFF00) - sizexy - 1);
+      }
+      pos->x.val = x_thing;
+      pos->y.val = y_thing;
+      pos->z.val = push_thingz_against_wall_at(thing, pos);
+      break;
+    default:
+      return;
+  }
+}
+
+void bounce_thing_off_wall_at(struct Thing *thing, struct Coord3d *pos, long blocked_flags)
+{
+  MapCoordDelta x = thing->veloc_base.x.val;
+  MapCoordDelta y = thing->veloc_base.y.val;
+  MapCoordDelta z = thing->veloc_base.z.val;
+  int i;
+  switch ( blocked_flags )
+  {
+    case SlbBloF_WalledX:
+      pos->x.val = thing->mappos.x.val;
+      thing->veloc_base.x.val = -(x * thing->bounce_angle / DEGREES_22_5);
+      i = DEGREES_45 - thing->inertia_floor;
+      thing->veloc_base.y.val = i * thing->veloc_base.y.val / COORD_PER_STL;
+      thing->veloc_base.z.val = i * thing->veloc_base.z.val / COORD_PER_STL;
+      break;
+    case SlbBloF_WalledY:
+      pos->y.val = thing->mappos.y.val;
+      thing->veloc_base.y.val = -(y * thing->bounce_angle / DEGREES_22_5);
+      i = DEGREES_45 - thing->inertia_floor;
+      thing->veloc_base.x.val = i * thing->veloc_base.x.val / COORD_PER_STL;
+      thing->veloc_base.z.val = i * thing->veloc_base.z.val / COORD_PER_STL;
+      break;
+    case SlbBloF_WalledX|SlbBloF_WalledY:
+      pos->x.val = thing->mappos.x.val;
+      pos->y.val = thing->mappos.y.val;
+      i = thing->bounce_angle;
+      thing->veloc_base.x.val = -(i * x / DEGREES_22_5);
+      thing->veloc_base.y.val = -(i * y / DEGREES_22_5);
+      break;
+    case SlbBloF_WalledZ:
+      pos->z.val = thing->mappos.z.val;
+      thing->veloc_base.z.val = -(z * thing->bounce_angle / DEGREES_22_5);
+      i = DEGREES_45 - thing->inertia_floor;
+      thing->veloc_base.x.val = i * thing->veloc_base.x.val / COORD_PER_STL;
+      thing->veloc_base.y.val = i * thing->veloc_base.y.val / COORD_PER_STL;
+      break;
+    case SlbBloF_WalledZ|SlbBloF_WalledX:
+      pos->z.val = thing->mappos.z.val;
+      pos->x.val = thing->mappos.x.val;
+      i = thing->bounce_angle;
+      thing->veloc_base.x.val = -(i * x / DEGREES_22_5);
+      thing->veloc_base.z.val = -(i * z / DEGREES_22_5);
+      break;
+    case SlbBloF_WalledZ|SlbBloF_WalledY:
+      pos->y.val = thing->mappos.y.val;
+      pos->z.val = thing->mappos.z.val;
+      i = thing->bounce_angle;
+      thing->veloc_base.y.val = -(i * y / DEGREES_22_5);
+      int n = i * y;
+      int j = thing->inertia_floor;
+      int k = thing->veloc_base.x.val;
+      thing->veloc_base.z.val = -(n / DEGREES_22_5);
+      thing->veloc_base.x.val = k * (DEGREES_45 - j) / DEGREES_45;
+      break;
+    case SlbBloF_WalledX|SlbBloF_WalledY|SlbBloF_WalledZ:
+      pos->x.val = thing->mappos.x.val;
+      pos->y.val = thing->mappos.y.val;
+      pos->z.val = thing->mappos.z.val;
+      i = thing->bounce_angle;
+      thing->veloc_base.x.val = -(i * x / DEGREES_22_5);
+      thing->veloc_base.y.val = -(i * y / DEGREES_22_5);
+      thing->veloc_base.z.val = -(i * z / DEGREES_22_5);
+      break;
+    default:
+      return;
+  }
+}
+
+void remove_relevant_forces_from_thing_after_slide(struct Thing *thing, struct Coord3d *pos, long blocked_flags)
+{
+    switch (blocked_flags)
+    {
+    case SlbBloF_WalledX:
+        thing->veloc_base.x.val = 0;
+        break;
+    case SlbBloF_WalledY:
+        thing->veloc_base.y.val = 0;
+        break;
+    case SlbBloF_WalledX|SlbBloF_WalledY:
+        thing->veloc_base.x.val = 0;
+        thing->veloc_base.y.val = 0;
+        break;
+    case SlbBloF_WalledZ:
+        thing->veloc_base.z.val = 0;
+        break;
+    case SlbBloF_WalledX|SlbBloF_WalledZ:
+        thing->veloc_base.x.val = 0;
+        thing->veloc_base.z.val = 0;
+        break;
+    case SlbBloF_WalledY|SlbBloF_WalledZ:
+        thing->veloc_base.y.val = 0;
+        thing->veloc_base.z.val = 0;
+        break;
+    case SlbBloF_WalledX|SlbBloF_WalledY|SlbBloF_WalledZ:
+        thing->veloc_base.x.val = 0;
+        thing->veloc_base.y.val = 0;
+        thing->veloc_base.z.val = 0;
+        break;
+    }
+}
+
+TbBool positions_equivalent(const struct Coord3d *pos_a, const struct Coord3d *pos_b)
+{
+    if (pos_a->x.val != pos_b->x.val)
+        return false;
+    if (pos_a->y.val != pos_b->y.val)
+        return false;
+    if (pos_a->z.val != pos_b->z.val)
+        return false;
+    return true;
+}
+
+void creature_set_speed(struct Thing *thing, long speed)
+{
+    struct CreatureControl* cctrl = creature_control_get_from_thing(thing);
+    if (speed < -MAX_VELOCITY)
+    {
+        cctrl->move_speed = -MAX_VELOCITY;
+    } else
+    if (speed > MAX_VELOCITY)
+    {
+        cctrl->move_speed = MAX_VELOCITY;
+    } else
+    {
+        cctrl->move_speed = speed;
+    }
+    cctrl->creature_control_flags |= CCFlg_MoveY;
+}
+
+TbBool cross_x_boundary_first(const struct Coord3d *pos1, const struct Coord3d *pos2)
+{
+    int mul_x;
+    int mul_y;
+    int delta_x = pos2->x.val - (int)pos1->x.val;
+    int delta_y = pos2->y.val - (int)pos1->y.val;
+    if (delta_x < 0)
+    {
+        mul_x = pos1->x.stl.pos;
+  } else {
+      mul_x = 255 - (int)pos1->x.stl.pos;
+  }
+  if ( delta_y < 0 ) {
+      mul_y = pos1->y.stl.pos;
+  } else {
+      mul_y = 255 - (int)pos1->y.stl.pos;
+  }
+  return abs(delta_x * mul_y) > abs(mul_x * delta_y);
+}
+
+TbBool cross_y_boundary_first(const struct Coord3d *pos1, const struct Coord3d *pos2)
+{
+    int mul_x;
+    int mul_y;
+    int delta_x = pos2->x.val - (int)pos1->x.val;
+    int delta_y = pos2->y.val - (int)pos1->y.val;
+    if (delta_x < 0)
+    {
+        mul_x = pos1->x.stl.pos;
+  } else {
+      mul_x = 255 - (int)pos1->x.stl.pos;
+  }
+  if ( delta_y < 0 ) {
+      mul_y = pos1->y.stl.pos;
+  } else {
+      mul_y = 255 - (int)pos1->y.stl.pos;
+  }
+  return abs(delta_y * mul_x) > abs(mul_y * delta_x);
+}
+
+TbBool position_over_floor_level(const struct Thing *thing, const struct Coord3d *pos)
+{
+    struct Coord3d modpos;
+    modpos.x.val = pos->x.val;
+    modpos.y.val = pos->y.val;
+    modpos.z.val = pos->z.val;
+    if (thing_in_wall_at(thing, &modpos))
+    {
+        long curr_height = thing->mappos.z.val;
+        long norm_height = get_floor_height_under_thing_at(thing, &modpos);
+        if (norm_height < curr_height)
+        {
+            return true;
+        }
+        modpos.z.val = -1;
+        norm_height = get_thing_height_at(thing, &modpos);
+        if ((norm_height == -1) || (norm_height - curr_height > 256))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+TbBool creature_cannot_move_directly_to(struct Thing *thing, struct Coord3d *pos)
+{
+    struct Coord3d realpos;
+    realpos.x.val = thing->mappos.x.val;
+    realpos.y.val = thing->mappos.y.val;
+    realpos.z.val = thing->mappos.z.val;
+    int delta_x = pos->x.val - (long)realpos.x.val;
+    int delta_y = pos->y.val - (long)realpos.y.val;
+    // Backup original position - we will have to restore it before each return
+    struct Coord3d origpos = thing->mappos;
+
+    if ((pos->x.stl.num != realpos.x.stl.num) && (pos->y.stl.num != realpos.y.stl.num))
+    {
+        struct Coord3d modpos;
+
+        if (cross_x_boundary_first(&realpos, pos))
+        {
+            int i;
+
+            if (pos->x.val <= realpos.x.val)
+              i = (realpos.x.val & 0xFFFFFF00) - 1;
+            else
+              i = (realpos.x.val + COORD_PER_STL) & 0xFFFFFF00;
+            modpos.x.val = i;
+            modpos.y.val = delta_y * (i - origpos.x.val) / delta_x + origpos.y.val;
+            modpos.z.val = realpos.z.val;
+            if (position_over_floor_level(thing, &modpos)) {
+                // No need to restore mappos - it was not modified yet
+                return true;
+            }
+            thing->mappos.x.val = modpos.x.val;
+            thing->mappos.y.val = modpos.y.val;
+            thing->mappos.z.val = modpos.z.val;
+            thing->mappos.z.val = get_thing_height_at(thing, &modpos);
+
+            realpos.x.val = thing->mappos.x.val;
+            realpos.y.val = thing->mappos.y.val;
+            realpos.z.val = thing->mappos.z.val;
+
+            if (pos->y.val <= realpos.y.val)
+              i = (realpos.y.val & 0xFFFFFF00) - 1;
+            else
+              i = (realpos.y.val + COORD_PER_STL) & 0xFFFFFF00;
+            modpos.y.val = i;
+            modpos.x.val = delta_x * (i - origpos.y.val) / delta_y + origpos.x.val;
+            modpos.z.val = realpos.z.val;
+            if (position_over_floor_level(thing, &modpos)) {
+                thing->mappos = origpos;
+                return true;
+            }
+            thing->mappos.x.val = modpos.x.val;
+            thing->mappos.y.val = modpos.y.val;
+            thing->mappos.z.val = modpos.z.val;
+            thing->mappos.z.val = get_thing_height_at(thing, &modpos);
+
+            realpos.x.val = thing->mappos.x.val;
+            realpos.y.val = thing->mappos.y.val;
+            realpos.z.val = thing->mappos.z.val;
+
+            modpos.x.val = pos->x.val;
+            modpos.y.val = pos->y.val;
+            modpos.z.val = realpos.z.val;
+            if (position_over_floor_level(thing, &modpos)) {
+                thing->mappos = origpos;
+                return true;
+            }
+            thing->mappos = origpos;
+            return false;
+        }
+
+        if (cross_y_boundary_first(&realpos, pos))
+        {
+            int i;
+
+            if (pos->y.val <= realpos.y.val)
+              i = (realpos.y.val & 0xFFFFFF00) - 1;
+            else
+              i = (realpos.y.val + COORD_PER_STL) & 0xFFFFFF00;
+            modpos.y.val = i;
+            modpos.x.val = delta_x * (i - origpos.y.val) / delta_y + origpos.x.val;
+            modpos.z.val = realpos.z.val;
+            if (position_over_floor_level(thing, &modpos)) {
+                // No need to restore mappos - it was not modified yet
+                return true;
+            }
+            thing->mappos.x.val = modpos.x.val;
+            thing->mappos.y.val = modpos.y.val;
+            thing->mappos.z.val = modpos.z.val;
+            thing->mappos.z.val = get_thing_height_at(thing, &modpos);
+
+            realpos.x.val = thing->mappos.x.val;
+            realpos.y.val = thing->mappos.y.val;
+            realpos.z.val = thing->mappos.z.val;
+
+            if (pos->x.val <= realpos.x.val)
+              i = (realpos.x.val & 0xFFFFFF00) - 1;
+            else
+              i = (realpos.x.val + COORD_PER_STL) & 0xFFFFFF00;
+            modpos.x.val = i;
+            modpos.y.val = delta_y * (modpos.x.val - origpos.x.val) / delta_x + origpos.y.val;
+            modpos.z.val = realpos.z.val;
+            if (position_over_floor_level(thing, &modpos)) {
+                thing->mappos = origpos;
+                return true;
+            }
+            thing->mappos.x.val = modpos.x.val;
+            thing->mappos.y.val = modpos.y.val;
+            thing->mappos.z.val = modpos.z.val;
+            thing->mappos.z.val = get_thing_height_at(thing, &modpos);
+
+            realpos.x.val = thing->mappos.x.val;
+            realpos.y.val = thing->mappos.y.val;
+            realpos.z.val = thing->mappos.z.val;
+
+            modpos.x.val = pos->x.val;
+            modpos.y.val = pos->y.val;
+            modpos.z.val = realpos.z.val;
+            if (position_over_floor_level(thing, &modpos)) {
+                thing->mappos = origpos;
+                return true;
+            }
+            thing->mappos = origpos;
+            return false;
+        }
+
+        if (position_over_floor_level(thing, pos)) {
+            thing->mappos = origpos;
+            return true;
+        }
+        thing->mappos = origpos;
+        return false;
+    }
+
+    if (position_over_floor_level(thing, pos)) {
+        return 1;
+    }
+    return 0;
+}
+
+/** Retrieves planned next position for given thing, without collision detection.
+ *  Just adds thing velocity to current position and does some clipping. Nothing fancy.
+ * @param pos The position to be set.
+ * @param thing Source thing which position and velocity is used.
+ * @return Gives true if values were in map coords range, false if they were
+ *  outside map area and had to be corrected.
+ */
+TbBool get_thing_next_position(struct Coord3d *pos, const struct Thing *thing)
+{
+    // Don't clip the Z coord - clipping would make impossible to hit base ground (ie. water drip over water)
+    unsigned short flags = (thing_is_exempt_from_z_axis_clipping(thing)) ? MapCoord_ClipX|MapCoord_ClipY : MapCoord_ClipX|MapCoord_ClipY|MapCoord_ClipZ;
+    return set_coords_add_velocity(pos, &thing->mappos, &thing->velocity, flags);
+}
+
+long get_thing_height_at(const struct Thing *thing, const struct Coord3d *pos)
+{
+    SYNCDBG(18,"Starting");
+    int i;
+    if (thing_is_creature(thing)) {
+        i = thing_nav_sizexy(thing);
+    } else {
+        i = thing->clipbox_size_xy;
+    }
+    int radius = i >> 1;
+
+    return get_thing_height_at_with_radius(thing, pos, radius);
+
+}
+
+long get_thing_height_at_with_radius(const struct Thing *thing, const struct Coord3d *pos, unsigned long radius)
+{
+    MapCoord pos_x_beg = max((MapCoord)pos->x.val - radius, 0);
+    MapCoord pos_y_beg = max((MapCoord)pos->y.val - radius, 0);
+    MapCoord pos_x_end = min((MapCoord)pos->x.val + radius, subtile_coord(game.map_subtiles_x, COORD_PER_STL - 1));
+    MapCoord pos_y_end = min((MapCoord)pos->y.val + radius, subtile_coord(game.map_subtiles_y, COORD_PER_STL - 1));
+    MapSubtlCoord floor_height;
+    MapSubtlCoord ceiling_height;
+    get_min_floor_and_ceiling_heights_for_rect(coord_subtile(pos_x_beg), coord_subtile(pos_y_beg),
+        coord_subtile(pos_x_end), coord_subtile(pos_y_end), &floor_height, &ceiling_height);
+    MapCoord pos_z_ceiling = subtile_coord(ceiling_height, 0);
+    MapCoord pos_z_floor = subtile_coord(floor_height, 0);
+    if (pos_z_floor + thing->clipbox_size_z >= pos_z_ceiling)
+        return  pos->z.val;
+    else
+        return pos_z_floor;
+}
+
+TbBool map_is_solid_at_height(MapSubtlCoord stl_x, MapSubtlCoord stl_y, MapCoord height_beg, MapCoord height_end)
+{
+    struct Map* mapblk = get_map_block_at(stl_x, stl_y);
+    if ((mapblk->flags & SlbAtFlg_Blocking) != 0)
+    {
+        return true;
+    }
+    if (get_map_floor_height(mapblk) > height_beg)
+    {
+        return true;
+    }
+    if (get_map_ceiling_height(mapblk) < height_end)
+    {
+        return true;
+    }
+    return false;
+}
+
+TbBool creature_can_pass_through_wall_at(const struct Thing *creatng, const struct Coord3d *pos)
+{
+    struct CreatureModelConfig* crconf = creature_stats_get_from_thing(creatng);
+    if (crconf->can_go_locked_doors)
+    {
+        long i;
+        if (thing_is_creature(creatng)) {
+            i = thing_nav_sizexy(creatng);
+        } else {
+            i = creatng->clipbox_size_xy;
+        }
+        int radius = i / 2;
+        // Base on the radius, determine bounds of the object
+        MapCoord height_beg = pos->z.val;
+        MapCoord height_end = height_beg + creatng->clipbox_size_z;
+        MapSubtlCoord stl_x_beg = coord_subtile(pos->x.val - radius);
+        MapSubtlCoord stl_x_end = coord_subtile(pos->x.val + radius);
+        MapSubtlCoord stl_y_beg = coord_subtile(pos->y.val - radius);
+        MapSubtlCoord stl_y_end = coord_subtile(pos->y.val + radius);
+        TbBool allow = false;
+        for (MapSubtlCoord stl_y = stl_y_beg; stl_y <= stl_y_end; stl_y++)
+        {
+            for (MapSubtlCoord stl_x = stl_x_beg; stl_x <= stl_x_end; stl_x++)
+            {
+                if (subtile_is_door(stl_x, stl_y)) {
+                    allow = true;
+                } else
+                if (map_is_solid_at_height(stl_x, stl_y, height_beg, height_end)) {
+                    return false;
+                }
+            }
+        }
+        return allow;
+    }
+    return false;
+}
+
+long thing_in_wall_at(const struct Thing *thing, const struct Coord3d *pos)
+{
+    long i;
+    if (thing_is_creature(thing)) {
+        i = thing_nav_sizexy(thing);
+    } else {
+        i = thing->clipbox_size_xy;
+    }
+    int radius = i / 2;
+    // Base on the radius, determine bounds of the object
+    MapCoord height_beg = pos->z.val;
+    MapCoord height_end = height_beg + thing->clipbox_size_z;
+    MapSubtlCoord stl_x_beg = coord_subtile(pos->x.val - radius);
+    MapSubtlCoord stl_x_end = coord_subtile(pos->x.val + radius);
+    MapSubtlCoord stl_y_beg = coord_subtile(pos->y.val - radius);
+    MapSubtlCoord stl_y_end = coord_subtile(pos->y.val + radius);
+    for (MapSubtlCoord stl_y = stl_y_beg; stl_y <= stl_y_end; stl_y++)
+    {
+        for (MapSubtlCoord stl_x = stl_x_beg; stl_x <= stl_x_end; stl_x++)
+        {
+            if (map_is_solid_at_height(stl_x, stl_y, height_beg, height_end)) {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+long thing_in_wall_at_with_radius(const struct Thing *thing, const struct Coord3d *pos, unsigned long radius)
+{
+    MapCoord z_beg = pos->z.val;
+    MapCoord z_end = z_beg + thing->clipbox_size_z;
+    MapSubtlCoord stl_x_beg = coord_subtile(pos->x.val - radius);
+    MapSubtlCoord stl_x_end = coord_subtile(pos->x.val + radius);
+    MapSubtlCoord stl_y_beg = coord_subtile(pos->y.val - radius);
+    MapSubtlCoord stl_y_end = coord_subtile(pos->y.val + radius);
+    for (MapSubtlCoord stl_y = stl_y_beg; stl_y <= stl_y_end; stl_y++)
+    {
+        for (MapSubtlCoord stl_x = stl_x_beg; stl_x <= stl_x_end; stl_x++)
+        {
+            struct Map* mapblk = get_map_block_at(stl_x, stl_y);
+            if ((mapblk->flags & SlbAtFlg_Blocking) != 0) {
+                return true;
+            }
+            int floor_stl = get_map_floor_filled_subtiles(mapblk);
+            if (subtile_coord(floor_stl,0) > z_beg) {
+                return true;
+            }
+            int ceiln_stl = get_map_ceiling_filled_subtiles(mapblk);
+            if (ceiln_stl == 0) {
+                ceiln_stl = get_mapblk_filled_subtiles(mapblk);
+            }
+            if (subtile_coord(ceiln_stl,0) < z_end) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+long get_floor_height_under_thing_at(const struct Thing *thing, const struct Coord3d *pos)
+{
+    long i;
+    if (thing_is_creature(thing)) {
+        i = thing_nav_sizexy(thing);
+    } else {
+        i = thing->clipbox_size_xy;
+    }
+    int radius = i / 2;
+    // Get range of coords under thing
+    MapCoord pos_x_beg = (pos->x.val - radius);
+    if (pos_x_beg < 0)
+        pos_x_beg = 0;
+    MapCoord pos_x_end = pos->x.val + radius;
+    MapCoord pos_y_beg = (pos->y.val - radius);
+    if (pos_y_beg < 0)
+        pos_y_beg = 0;
+    if (pos_x_end >= subtile_coord(game.map_subtiles_x,COORD_PER_STL-1))
+        pos_x_end = subtile_coord(game.map_subtiles_x,COORD_PER_STL-1);
+    MapCoord pos_y_end = pos->y.val + radius;
+    if (pos_y_end >= subtile_coord(game.map_subtiles_y,COORD_PER_STL-1))
+        pos_y_end = subtile_coord(game.map_subtiles_y,COORD_PER_STL-1);
+    // Find correct floor and ceiling plane for the area
+    MapSubtlCoord floor_height;
+    MapSubtlCoord ceiling_height;
+    get_min_floor_and_ceiling_heights_for_rect(coord_subtile(pos_x_beg), coord_subtile(pos_y_beg),
+        coord_subtile(pos_x_end), coord_subtile(pos_y_end), &floor_height, &ceiling_height);
+    return subtile_coord(floor_height,0);
+}
+
+long get_ceiling_height_above_thing_at(const struct Thing *thing, const struct Coord3d *pos)
+{
+    long i;
+    if (thing_is_creature(thing)) {
+        i = thing_nav_sizexy(thing);
+    } else {
+        i = thing->clipbox_size_xy;
+    }
+    int radius = i / 2;
+    int pos_x_beg = (int)pos->x.val - radius;
+    if (pos_x_beg < 0)
+        pos_x_beg = 0;
+    int pos_y_beg = (int)pos->y.val - radius;
+    if (pos_y_beg < 0)
+        pos_y_beg = 0;
+    int pos_x_end = (int)pos->x.val + radius;
+    if (pos_x_end >= subtile_coord(game.map_subtiles_x,COORD_PER_STL-1))
+        pos_x_end = subtile_coord(game.map_subtiles_x,COORD_PER_STL-1);
+    int pos_y_end = (int)pos->y.val + radius;
+    if (pos_y_end >= subtile_coord(game.map_subtiles_y,COORD_PER_STL-1))
+        pos_y_end = subtile_coord(game.map_subtiles_y,COORD_PER_STL-1);
+    // Set initial values for computing floor and ceiling heights
+    MapSubtlCoord floor_height;
+    MapSubtlCoord ceiling_height;
+    // Sweep through subtiles and select highest floor and lowest ceiling
+    get_min_floor_and_ceiling_heights_for_rect(coord_subtile(pos_x_beg), coord_subtile(pos_y_beg),
+        coord_subtile(pos_x_end), coord_subtile(pos_y_end), &floor_height, &ceiling_height);
+    // Now we can be sure the value is correct
+    SYNCDBG(19,"Ceiling %d after (%d,%d)", (int)ceiling_height,(int)pos_x_end>>8,(int)pos_y_end>>8);
+    return subtile_coord(ceiling_height,0);
+}
+
+void get_floor_and_ceiling_height_under_thing_at(const struct Thing *thing,
+    const struct Coord3d *pos, MapCoord *floor_height_cor, MapCoord *ceiling_height_cor)
+{
+    long i;
+    if (thing_is_creature(thing)) {
+        i = thing_nav_sizexy(thing);
+    } else {
+        i = thing->clipbox_size_xy;
+    }
+    int radius = i / 2;
+    // Get range of coords under thing
+    MapCoord pos_x_beg = (pos->x.val - radius);
+    if (pos_x_beg < 0)
+        pos_x_beg = 0;
+    MapCoord pos_x_end = pos->x.val + radius;
+    MapCoord pos_y_beg = (pos->y.val - radius);
+    if (pos_y_beg < 0)
+        pos_y_beg = 0;
+    if (pos_x_end >= subtile_coord(game.map_subtiles_x,COORD_PER_STL-1))
+        pos_x_end = subtile_coord(game.map_subtiles_x,COORD_PER_STL-1);
+    MapCoord pos_y_end = pos->y.val + radius;
+    if (pos_y_end >= subtile_coord(game.map_subtiles_y,COORD_PER_STL-1))
+        pos_y_end = subtile_coord(game.map_subtiles_y,COORD_PER_STL-1);
+    // Find correct floor and ceiling plane for the area
+    MapSubtlCoord floor_height;
+    MapSubtlCoord ceiling_height;
+    get_min_floor_and_ceiling_heights_for_rect(coord_subtile(pos_x_beg), coord_subtile(pos_y_beg),
+        coord_subtile(pos_x_end), coord_subtile(pos_y_end), &floor_height, &ceiling_height);
+    *floor_height_cor = subtile_coord(floor_height,0);
+    *ceiling_height_cor = subtile_coord(ceiling_height,0);
+}
+
+void apply_transitive_velocity_to_thing(struct Thing *thing, struct ComponentVector *veloc)
+{
+    thing->veloc_push_once.x.val += veloc->x;
+    thing->veloc_push_once.y.val += veloc->y;
+    thing->veloc_push_once.z.val += veloc->z;
+    thing->state_flags |= TF1_PushOnce;
+}
+
+void clear_thing_acceleration(struct Thing* thing)
+{
+    thing->veloc_push_add.x.val = 0;
+    thing->veloc_push_add.y.val = 0;
+    thing->veloc_push_add.z.val = 0;
+}
+
+void clear_thing_velocity(struct Thing* thing)
+{
+    thing->veloc_base.x.val = 0;
+    thing->veloc_base.y.val = 0;
+    thing->veloc_base.z.val = 0;
+}
+
+/**
+ * Returns if things will collide if first moves to given position.
+ * @param firstng
+ * @param pos
+ * @param sectng
+ * @return
+ */
+TbBool thing_on_thing_at(const struct Thing *firstng, const struct Coord3d *pos, const struct Thing *sectng)
+{
+    MapCoordDelta dist_collide = (sectng->solid_size_xy + firstng->solid_size_xy) / 2;
+    MapCoordDelta dist_x = pos->x.val - (MapCoordDelta)sectng->mappos.x.val;
+    MapCoordDelta dist_y = pos->y.val - (MapCoordDelta)sectng->mappos.y.val;
+    if ((abs(dist_x) >= dist_collide) || (abs(dist_y) >= dist_collide)) {
+        return false;
+    }
+    dist_collide = (sectng->solid_size_z + firstng->solid_size_z) / 2;
+    MapCoordDelta dist_z = pos->z.val - (MapCoordDelta)sectng->mappos.z.val - (sectng->solid_size_z >> 1) + (firstng->solid_size_z >> 1);
+    if (abs(dist_z) >= dist_collide) {
+        return false;
+    }
+    return true;
+}
+
+TbBool things_collide_while_first_moves_to(const struct Thing *firstng, const struct Coord3d *dstpos, const struct Thing *sectng)
+{
+    SYNCDBG(8,"The %s index %d, check with %s index %d",thing_model_name(firstng),(int)firstng->index,thing_model_name(sectng),(int)sectng->index);
+    if ((firstng->parent_idx != 0) && (sectng->parent_idx == firstng->parent_idx)) {
+        return false;
+    }
+    // Compute shift in thing position
+    struct CoordDelta3d dt;
+    dt.x.val = dstpos->x.val - (MapCoordDelta)firstng->mappos.x.val;
+    dt.y.val = dstpos->y.val - (MapCoordDelta)firstng->mappos.y.val;
+    dt.z.val = dstpos->z.val - (MapCoordDelta)firstng->mappos.z.val;
+    // Compute amount of interpoints for collision check
+    int interpoints;
+    {
+        MapCoordDelta dt_max = max(max(dt.x.val, dt.y.val), dt.z.val);
+        // Require checking at 1/4 of max collision distance
+        MapCoordDelta dt_limit = (sectng->solid_size_xy + firstng->solid_size_xy) / 4 + 1;
+        interpoints = dt_max / dt_limit;
+    }
+    for (int i = 1; i < interpoints; i++)
+    {
+        struct Coord3d pos;
+        pos.x.val = firstng->mappos.x.val + dt.x.val * i / interpoints;
+        pos.y.val = firstng->mappos.y.val + dt.y.val * i / interpoints;
+        pos.z.val = firstng->mappos.z.val + dt.z.val * i / interpoints;
+        if (thing_on_thing_at(firstng, &pos, sectng)) {
+            return true;
+        }
+    }
+    return thing_on_thing_at(firstng, dstpos, sectng);
+}
+
+TbBool thing_is_exempt_from_z_axis_clipping(const struct Thing *thing)
+{
+    if (thing_is_shot(thing))
+    {
+        return (!shot_is_boulder(thing));
+    }
+    if (thing->class_id == TCls_EffectElem)
+    {
+        return true;
+    }
+    if (thing->class_id == TCls_Effect)
+    {
+        return true;
+    }
+    return false;
+}
+
+unsigned short push_thingz_against_wall_at(const struct Thing *thing, const struct Coord3d *pos)
+{
+  unsigned short clipbox_size = thing->clipbox_size_z;
+  long height = get_ceiling_height_above_thing_at(thing, pos);
+  short z_thing = (short)thing->mappos.z.val;
+  short z_pos = (short)pos->z.val;
+  if ( (height - 1) <= (z_pos + clipbox_size) )
+  {
+    return (height - clipbox_size) - 1;
+  }
+  if ( z_pos == z_thing )
+  {
+    return pos->z.val;
+  }
+  if ( z_pos < z_thing )
+  {
+    return (z_pos & 0xFF00) + COORD_PER_STL;
+  }
+  return ((((z_pos + clipbox_size) & 0xFFFFFF00) - clipbox_size) + 255);
+}
+
+TbBool move_object_to_nearest_free_position(struct Thing *thing)
+{
+    TRACE_THING(thing)
+    if (!thing_exists(thing))
+    {
+        ERRORLOG("Attempt to move non-existing object out of wall.");
+        return false;
+    }
+    struct Coord3d pos;
+    MapCoordDelta nav_radius = thing_nav_sizexy(thing) / 2;
+
+    MapSubtlCoord start_stl_x = thing->mappos.x.stl.num;
+    MapSubtlCoord start_stl_y = thing->mappos.y.stl.num;
+
+    for (int k = 0; k < 120; k++)
+    {
+        MapSubtlCoord stl_x = spiral_step[k].h + start_stl_x;
+        MapSubtlCoord stl_y = spiral_step[k].v + start_stl_y;
+
+        struct Map *mapblk = get_map_block_at(stl_x, stl_y);
+
+
+        if (!map_block_invalid(mapblk) && (mapblk->flags & SlbAtFlg_Blocking) == 0 && thing_is_invalid(find_base_thing_on_mapwho(TCls_Object, 0, stl_x, stl_y)))
+        {
+            pos.x.val = subtile_coord_center(stl_x);
+            pos.y.val = subtile_coord_center(stl_y);
+            pos.z.val = get_thing_height_at_with_radius(thing, &pos, nav_radius);
+            if (!thing_in_wall_at_with_radius(thing, &pos, nav_radius))
+            {
+                pos.z.val = get_thing_height_at(thing, &pos);
+                move_thing_in_map(thing, &pos);
+                return true;
+            }
+        }
+    }
+    ERRORLOG("Could not find a nearby space for thing Class:%d Model:%d",thing->class_id,thing->model);
+    return false;
+
+}
+/******************************************************************************/
+#ifdef __cplusplus
+}
+#endif

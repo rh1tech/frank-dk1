@@ -1,0 +1,28 @@
+# frank-dk1 — level 1 (the card's args.txt: -level 1 -nointro): frame rate
+# standing and scrolling, the picture, and the sound while the imps work.
+0 waitfor 120 WHERE game level 1 turn [1-9][0-9][0-9]
++0 perf
++1000 snap start
++0 audio 5 idle
++10000 perf
++0 echo scrolling right
++0 keydown right
++3000 perf
++0 audio 4 scrolling
++6000 perf
++0 keyup right
++500 snap scrolled
++0 keydown left
++6000 keyup left
++0 echo clicks in the view (tagging rock to dig) and on the panel
++500 click 250 60
++700 click 280 70
++700 click 300 150
++700 click 200 40
++500 snap tagged
++0 audio 6 imps-digging
++0 perf
++15000 perf
++0 snd
++0 snap end
++1000 quit
