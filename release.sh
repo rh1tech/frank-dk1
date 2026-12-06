@@ -9,7 +9,7 @@ cd "$(dirname "$0")"
 [ -n "$1" ] && echo "$1" > version.txt
 V=$(tr -d '[:space:]' < version.txt); V=${V//./_}
 mkdir -p release
-for b in M2 NA NB OL TW FN FZ; do
+for b in M2 NA NB OL FN FZ; do
     if [ "$b" = FN ] || [ "$b" = FZ ]; then m=""; else m=-uart; fi
     ./build.sh "$b" -clean $m >/dev/null
     l=$(echo "$b" | tr A-Z a-z)

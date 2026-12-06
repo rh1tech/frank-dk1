@@ -14,7 +14,6 @@ game's files on the microSD card. Built on
 | FRANK Zero | `FZ` | built, not run |
 | FRANK Next rev A, rev B (the master) | `NA`, `NB` | built, not run |
 | Olimex RP2350pc | `OL` | built, not run |
-| UKTailwind Pico Computer 3 | `TW` | built, not run |
 
 The images are on the
 [releases page](https://github.com/rh1tech/frank-dk1/releases):
@@ -163,7 +162,7 @@ tools/prof.py LOG      # a "prof" sample dump as a table of functions
 
 ## Not yet
 
-- The FRANK Zero, the FRANK Next, the Olimex and the UKTailwind run (built, not run yet).
+- The FRANK Zero, the FRANK Next and the Olimex run (built, not run yet).
 - Both cores rendering the view (the textured spans are a quarter of a frame).
 - A mod's own music and speech (OGG/MP3 files); multiplayer.
 

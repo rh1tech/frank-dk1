@@ -1,6 +1,6 @@
 #!/bin/bash
 # frank-dk1 — build for one board: ./build.sh [BOARD] [-clean] [-uart] [-hid]
-#   BOARD: M2 NA NB OL TW FN FZ (default M2), or HOST (SDL2 on this machine); -uart: console on the UART;
+#   BOARD: M2 NA NB OL FN FZ (default M2), or HOST (SDL2 on this machine); -uart: console on the UART;
 #   -hid: the native USB port hosts a keyboard and mouse (no console; build-<board>-hid)
 # Output: build-<board>[-hid]/<board>_frank-dk1.uf2
 # SPDX-License-Identifier: GPL-2.0-or-later
