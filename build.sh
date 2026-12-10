@@ -13,6 +13,7 @@ for a in "$@"; do
         -uart) CONSOLE="-DFRANK_CONSOLE=uart" ;;
         -usb) CONSOLE="-DFRANK_CONSOLE=usb" ;;
         -hid) CONSOLE="-DFRANK_CONSOLE=none -DFRANK_USB_HOST=native"; SUFFIX="-hid" ;;
+        -D*) CONSOLE="$CONSOLE $a" ;;   # a cmake option (-DDK1_MHZ=252)
         -h|--help) sed -n 2,5p "$0"; exit 0 ;;
         *) BOARD=$(echo "$a" | tr a-z A-Z) ;;
     esac

@@ -26,6 +26,20 @@ if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release)
 endif()
 include(${FRANK_SDK}/cmake/board.cmake)
+
+# frank-dk1: -DDK1_MHZ=252|504 runs this clock instead of the board file's (the
+# release images come at both): every source gets it, frank-sdk's included
+set(DK1_MHZ "" CACHE STRING "clk_sys in MHz (252 or 504) instead of the board file's")
+if(DK1_MHZ)
+    if(DK1_MHZ GREATER_EQUAL 504)
+        set(_vreg VREG_VOLTAGE_1_65)
+    elseif(DK1_MHZ GREATER_EQUAL 378)
+        set(_vreg VREG_VOLTAGE_1_50)
+    else()
+        set(_vreg VREG_VOLTAGE_1_10)
+    endif()
+    add_compile_definitions(FRANK_CPU_MHZ=${DK1_MHZ} FRANK_VREG=${_vreg})
+endif()
 include(${FRANK_SDK_DIR}/pico_sdk_import.cmake)
 
 project(frank_dk1 C CXX ASM)
