@@ -458,7 +458,9 @@ static void gather(void)
     extern void kfx_music_poll(void);
     kfx_music_poll(); /* the music's ring topped up from the card */
     frank_prof_dump_if_done(); /* "~C prof US~": the samples, when taken */
+    extern void kfx_settings_dvi_check(void);
     frank_input_poll();
+    kfx_settings_dvi_check(); /* DEL at power-on: the sound off HDMI */
     SDL_Event ev;
     if (!focus_sent) {
         /* the window has the focus from the start; the mouse is "outside"

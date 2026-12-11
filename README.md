@@ -81,7 +81,9 @@ or mouse button skips it.
 
 **Board settings** (F12, in the menus or in a level): the mouse's speed and
 its up and down, the music's and the effects' volume, the sound output (HDMI
-or the I2S DAC), a restart (asked twice). Arrow keys and Enter, or the mouse:
+or the I2S DAC: the DAC by default where the board has one; the picture is
+plain DVI, which every monitor shows, until the sound goes to HDMI, and Del
+held at power-on brings DVI back and the sound to the DAC), a restart (asked twice). Arrow keys and Enter, or the mouse:
 `<` and `>` beside a value lower and raise it, a left click on its row raises
 it, a right click lowers it, the wheel too. The mouse settings are kept in
 `/keeper/frank.cfg`, the volumes in the game's own settings.

@@ -25,6 +25,7 @@
 #include "config_settings.h"
 #include "frontend.h"
 #include "gui_draw.h"
+#include "frank/video.h"
 #include "frank/input.h"
 #include "frank/platform.h"
 #include "kfx_sound.h"
@@ -40,6 +41,9 @@ static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v;
 
 void kfx_settings_load(void)
 {
+    /* the I2S DAC by default where the board has one: with the sound off
+     * HDMI the picture is plain DVI, which every monitor shows (frank-sdk) */
+    kfx_audio_set_output(kfx_audio_has_i2s());
     FILE *f = fopen(CFG, "r");
     if (!f)
         return;
@@ -65,6 +69,21 @@ static void save(void)
         fclose(f);
     }
     save_settings(); /* the volumes, the game's own file */
+}
+
+/* DEL held at power-on (frank-sdk: plain DVI this boot, no HDMI sound): the
+ * sound to the I2S DAC, saved, so the next boots start in DVI too */
+void kfx_settings_dvi_check(void)
+{
+    static bool done;
+    if (done || !frank_video_dvi_forced())
+        return;
+    done = true;
+    if (kfx_audio_output_i2s() || !kfx_audio_has_i2s())
+        return;
+    kfx_audio_set_output(true);
+    save();
+    printf("sound: DEL at power-on: the I2S DAC, saved\n");
 }
 
 /* ---- the window ---- */
