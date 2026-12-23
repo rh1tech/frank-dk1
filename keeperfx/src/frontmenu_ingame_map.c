@@ -113,6 +113,11 @@ static long NumBackColours;
 static long PrevPixelSize;
 static unsigned char MapBackColours[256];
 static unsigned char PanelColours[16*PnC_End];
+#ifdef FRANK_DK1
+static TbBool panel_colours_set; // what update_panel_colors last wrote there is still right
+static TbBool panel_frame_on;
+static unsigned int panel_frcol;
+#endif
 static long PrevRoomHighlight;
 static long PrevDoorHighlight;
 static unsigned short PanelMap[MAX_SUBTILES_X*MAX_SUBTILES_Y];
@@ -1033,10 +1038,16 @@ void setup_background(long units_per_px)
         out += out_scanline;
     }
     NumBackColours = num_colours;
+#ifdef FRANK_DK1
+    panel_colours_set = false;
+#endif
 }
 
 void setup_panel_colors(void)
 {
+#ifdef FRANK_DK1
+    panel_colours_set = false;
+#endif
     int frame;
     frame = (get_gameturn() % (4 * gui_blink_rate)) / gui_blink_rate;
     unsigned int frcol;
@@ -1120,6 +1131,9 @@ void setup_panel_colors(void)
 
 void update_panel_color_player_color(PlayerNumber plyr_idx, unsigned char color_idx)
 {
+#ifdef FRANK_DK1
+    panel_colours_set = false;
+#endif
     int n = 0;
     int pncol_idx = 0;
     for (int bkcol_idx=0; bkcol_idx < NumBackColours; bkcol_idx++)
@@ -1149,6 +1163,14 @@ void update_panel_colors(void)
     int bkcol_idx;
     int pncol_idx;
     pncol_idx = 0;
+#ifdef FRANK_DK1 // frank-dk1: these colours only when they change: 60 KB of PSRAM
+    const TbBool frame_on = (frame != 0);
+    const TbBool same = panel_colours_set && (panel_frame_on == frame_on) && (panel_frcol == frcol);
+    panel_colours_set = true;
+    panel_frame_on = frame_on;
+    panel_frcol = frcol;
+    if (!same)
+#endif
     for (bkcol_idx=0; bkcol_idx < NumBackColours; bkcol_idx++)
     {
         unsigned int bkcol;

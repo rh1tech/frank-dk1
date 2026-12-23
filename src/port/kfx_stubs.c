@@ -31,9 +31,9 @@
 /* ---- network play: single player only ---- */
 long fe_net_level_selected;
 struct ScreenPacket net_screen_packet[MAX_NET_USERS];
-struct TbNetworkSessionNameEntry lan_sessions[LAN_SESSIONS_MAX];
+struct TbNetworkSessionNameEntry lan_sessions[LAN_SESSIONS_MAX] __attribute__((section(".psram_bss")));
 int lan_session_count;
-struct TbNetworkSessionNameEntry matchmaking_sessions[MATCHMAKING_SESSIONS_MAX];
+struct TbNetworkSessionNameEntry matchmaking_sessions[MATCHMAKING_SESSIONS_MAX] __attribute__((section(".psram_bss")));
 int matchmaking_session_count;
 char join_lobby_id[MATCHMAKING_ID_MAX];
 

@@ -22,7 +22,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include "hardware/xip_cache.h"
+#include "kfx_gpoly.h"
 #include "kfx_progress.h"
+#include "kfx_cfg.h"
+#include "kfx_ui.h"
 
 #include <SDL2/SDL.h>
 
@@ -122,14 +125,12 @@ int SDL_FillRect(SDL_Surface *dst, const SDL_Rect *rect, Uint32 color)
 
 /* the pointer, as SDL would report it (the window's middle at first) */
 static int mouse_x, mouse_y;
-/* the mouse's speed, in percent of its counts (a setting later) */
+/* the mouse's speed, in percent of its counts (kfx_cfg.c) */
 int kfx_mouse_speed = 50;
 /* the mouse's up and down as frank-sdk gives them (0: turned back, the pointer follows the hand) */
 int kfx_mouse_invert;
-/* F12 seen: the settings at the next frame shown (kfx_settings.c) */
-static volatile bool kfx_settings_req;
-void kfx_settings_run(void);
-void kfx_settings_open(void) { kfx_settings_req = true; }
+/* F12, or a pad's Home: the menu at the next frame shown (kfx_ui.c) */
+static volatile bool menu_req;
 /* the engine's pointer (bflib_mouse.cpp) */
 int LbMouseSetPosition(long x, long y);
 
@@ -146,7 +147,9 @@ static SDL_Window window;
  * (kfx_progress.c). */
 static uint8_t vbuf[640 * 240] __attribute__((aligned(4)));
 #define frame_draw (vbuf)
-#define frame_show (vbuf + 320 * 240)
+#define frame_show (vbuf + FRAME_320)     /* right after the drawn one: */
+#define FRAME_FREE (vbuf + 2 * FRAME_320) /* the rest holds the view's tiles (kfx_gpoly.c) */
+#define frame_overlay (vbuf + 320 * 240)
 #define FRAME_320 (320 * 200)
 static uint8_t *frame_big; /* 640x480, in PSRAM: the menus draw here */
 static uint8_t *frame_odd; /* 640x240, in PSRAM: their odd rows shown from here */
@@ -154,6 +157,7 @@ static uint8_t *frame_odd; /* 640x240, in PSRAM: their odd rows shown from here 
  * written again (the PSRAM's time is the picture's too) */
 static uint32_t odd_hash[240];
 static bool odd_hash_ok;
+static int tiles_out;      /* the tiles may use FRAME_FREE after so many frames; 0: they do */
 
 /* The PSRAM half core 1 shows is read past the XIP cache (kfx_video.c): its
  * lines leave the cache once, and it is written through the uncached alias. */
@@ -163,8 +167,13 @@ static void psram_uncache(uint8_t *p, size_t n)
     xip_cache_invalidate_range((uintptr_t)p - XIP_BASE, n);
 }
 
-uint8_t *kfx_overlay_frame(void) { return frame_show; }
-uint8_t *kfx_vbuf(void) { return vbuf; } /* kfx_shell.c: the even rows of its screen */
+uint8_t *kfx_overlay_frame(void)
+{
+    kfx_gpoly_cache_mem(NULL, 0); /* (its rows are there) */
+    tiles_out = 3;
+    return frame_overlay;
+}
+uint8_t *kfx_vbuf(void) { return vbuf; } /* kfx_ui_hal.c: the even rows of its screen */
 
 /* The menus' frame: a rectangle filled where it is drawn and where it is
  * shown (both halves), at once (kfx_progress.c's bar on the loading screen);
@@ -223,6 +232,7 @@ void SDL_SetWindowSize(SDL_Window *win, int w, int h)
 {
     if (win->surface && win->w == w && win->h == h)
         return;
+    kfx_ui_handover(); /* the loading page goes */
     uint8_t *px;
     if (w == 320) {
         kfx_game_mode = 1; /* kfx_heapwatch.c: the first failure in the game */
@@ -235,8 +245,10 @@ void SDL_SetWindowSize(SDL_Window *win, int w, int h)
         frame_big = NULL;
         px = frame_draw;
         memset(vbuf, 0, sizeof(vbuf));
+        tiles_out = 1;
         kv_set_source(frame_show, w, h);
     } else {
+        kfx_gpoly_cache_mem(NULL, 0);
         if (!frame_big)
             frame_big = frank_psram_malloc(640 * 480);
         if (!frame_big)
@@ -274,11 +286,45 @@ void SDL_SetWindowSize(SDL_Window *win, int w, int h)
 
 SDL_Surface *SDL_GetWindowSurface(SDL_Window *win) { return win->surface; }
 
+/* pictures a second, at the top right of the dungeon's */
+static void draw_fps(uint8_t *f)
+{
+    static const uint16_t digit[10] = {075557, 022222, 071747, 071717, 055711, 074717, 074757, 071111, 075757, 075717};
+    static uint32_t t0;
+    static int n, fps;
+    const uint32_t now = time_us_32();
+    n++;
+    if (now - t0 >= 500000u) {
+        fps = (int)(((uint64_t)n * 1000000u + (now - t0) / 2) / (now - t0));
+        n = 0;
+        t0 = now;
+    }
+    const uint8_t ink = (uint8_t)kfx_menu_colour(255, 255, 255), back = (uint8_t)kfx_menu_colour(0, 0, 0);
+    for (int y = 0; y < 9; y++)
+        memset(f + (y + 2) * 320 + 300, back, 18);
+    for (int k = 0, v = fps; k < 2; k++, v /= 10)
+        for (int y = 0; y < 5; y++)
+            for (int x = 0; x < 3; x++)
+                if (digit[v % 10] >> (14 - y * 3 - x) & 1)
+                    f[(y + 4) * 320 + 311 - k * 5 + x] = ink;
+}
+
 /* the frame drawn to where core 1 shows it from */
 static void present(SDL_Window *win)
 {
     if (win->w == 320) {
+        /* Copied while the beam is above or below the picture, so that a
+         * frame is never shown in parts: at 60 frames a second if they are
+         * ready in time. One that took longer goes out at once. */
+        static uint32_t shown_at;
+        if (kv_frame_count() == shown_at)
+            kv_wait_vsync();
+        shown_at = kv_frame_count();
         memcpy(frame_show, frame_draw, (size_t)win->w * (size_t)win->h);
+        if (kfx_cfg.show_fps)
+            draw_fps(frame_show);
+        if (tiles_out && !kv_overlay_shown() && --tiles_out == 0)
+            kfx_gpoly_cache_mem(FRAME_FREE, sizeof(vbuf) - 2 * FRAME_320);
     } else if (frame_big) {
         uint8_t *odd = frame_odd ? kv_uncached(frame_odd) : NULL;
         for (int y = 0; y < win->h / 2; y++) {
@@ -298,7 +344,45 @@ static void present(SDL_Window *win)
     }
 }
 
-void kfx_present(void) { present(&window); }
+/* The firmware's menu over this frame; the game waits. Its screen takes
+ * vbuf and kfx_pool: the game's frame is put back from where it was kept. */
+static void menu(SDL_Window *win)
+{
+    static uint8_t rgb[256][3] __attribute__((section(".psram_bss")));
+    const SDL_Color *c = win->surface->format->palette->colors;
+    for (int i = 0; i < 256; i++) {
+        rgb[i][0] = c[i].r;
+        rgb[i][1] = c[i].g;
+        rgb[i][2] = c[i].b;
+    }
+    const bool small = win->w == 320;
+    uint8_t *shot = small ? kfx_pool + KFX_UI_SHOT : frame_big;
+    if (small) {
+        kfx_gpoly_cache_mem(NULL, 0); /* the tiles in vbuf */
+        memcpy(shot, frame_draw, FRAME_320);
+    }
+    printf("menu: open\n");
+    kfx_ui_ingame(shot, win->w, win->h, (const uint8_t(*)[3])rgb);
+    if (small) {
+        kv_set_source(NULL, 0, 0);
+        kv_wait_vsync();
+        kv_wait_vsync();
+        memset(vbuf, 0, sizeof(vbuf));
+        memcpy(frame_draw, shot, FRAME_320);
+        memcpy(frame_show, shot, FRAME_320);
+        extern int parchment_loaded; /* gui_parchment.c: the map's picture is in poly_pool */
+        parchment_loaded = 0;
+        tiles_out = 1;
+        kv_set_source(frame_show, win->w, win->h);
+    } else {
+        odd_hash_ok = false;
+        present(win);
+        kv_set_source_split(vbuf, frame_odd, win->h);
+    }
+    kv_set_palette(&c[0].r, sizeof(SDL_Color));
+    kfx_ui_swallow();
+    printf("menu: closed\n");
+}
 
 int SDL_UpdateWindowSurface(SDL_Window *win)
 {
@@ -332,10 +416,9 @@ int SDL_UpdateWindowSurface(SDL_Window *win)
         kv_wait_vsync();
         odd_hash_ok = false;
     }
-    if (kfx_settings_req) {
-        /* F12: the board's settings over this frame; the game waits */
-        kfx_settings_req = false;
-        kfx_settings_run();
+    if (menu_req) {
+        menu_req = false;
+        menu(win);
     }
     present(win);
     return 0;
@@ -458,9 +541,13 @@ static void gather(void)
     extern void kfx_music_poll(void);
     kfx_music_poll(); /* the music's ring topped up from the card */
     frank_prof_dump_if_done(); /* "~C prof US~": the samples, when taken */
-    extern void kfx_settings_dvi_check(void);
     frank_input_poll();
-    kfx_settings_dvi_check(); /* DEL at power-on: the sound off HDMI */
+    kfx_cfg_dvi_check(); /* DEL at power-on: the sound off HDMI */
+    static uint32_t pads_was;
+    const uint32_t pads = kfx_ui_pads();
+    if (pads & ~pads_was & FRANK_PAD_HOME)
+        menu_req = true;
+    pads_was = pads;
     SDL_Event ev;
     if (!focus_sent) {
         /* the window has the focus from the start; the mouse is "outside"
@@ -476,9 +563,9 @@ static void gather(void)
     }
     frank_key_t k;
     while (frank_input_key(&k)) {
-        if (k.key == 0x45) { /* F12: the board's settings, not the game's key */
+        if (k.key == 0x45) { /* F12: the firmware's menu, not the game's key */
             if (k.down)
-                kfx_settings_req = true;
+                menu_req = true;
             continue;
         }
         memset(&ev, 0, sizeof(ev));

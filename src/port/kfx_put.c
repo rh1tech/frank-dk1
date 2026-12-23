@@ -108,7 +108,13 @@ static void cmd_put(const char *args)
     printf("PUT DONE %lu %08lx\n", got, (unsigned long)sum);
 }
 
+static void cmd_rm(const char *args)
+{
+    printf("rm: %s\n", args && *args && unlink(args) == 0 ? "done" : "failed");
+}
+
 void kfx_put_init(void)
 {
+    frank_console_add("rm", cmd_rm, "PATH: a file off the card");
     frank_console_add("put", cmd_put, "PATH SIZE: a file onto the card (tools/put.py)");
 }

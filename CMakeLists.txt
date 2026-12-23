@@ -27,19 +27,6 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 include(${FRANK_SDK}/cmake/board.cmake)
 
-# frank-dk1: -DDK1_MHZ=252|504 runs this clock instead of the board file's (the
-# release images come at both): every source gets it, frank-sdk's included
-set(DK1_MHZ "" CACHE STRING "clk_sys in MHz (252 or 504) instead of the board file's")
-if(DK1_MHZ)
-    if(DK1_MHZ GREATER_EQUAL 504)
-        set(_vreg VREG_VOLTAGE_1_65)
-    elseif(DK1_MHZ GREATER_EQUAL 378)
-        set(_vreg VREG_VOLTAGE_1_50)
-    else()
-        set(_vreg VREG_VOLTAGE_1_10)
-    endif()
-    add_compile_definitions(FRANK_CPU_MHZ=${DK1_MHZ} FRANK_VREG=${_vreg})
-endif()
 include(${FRANK_SDK_DIR}/pico_sdk_import.cmake)
 
 project(frank_dk1 C CXX ASM)
@@ -102,11 +89,24 @@ add_executable(frank_dk1
     src/port/kfx_main.c
     src/port/kfx_put.c
     src/port/kfx_progress.c
-    src/port/kfx_shell.c
-    src/port/kfx_settings.c
+    src/port/kfx_cfg.c
+    src/port/kfx_game.c
+    src/port/kfx_ui.c
+    src/port/kfx_ui_hal.c
+    src/ui/dklogo.c
+    src/ui/fonts.c
+    src/ui/gfx.c
+    src/ui/ingame.c
+    src/ui/page.c
+    src/ui/palette.c
+    src/ui/settings_ui.c
+    src/ui/theme.c
+    src/ui/ui_core.c
+    src/ui/welcome.c
     src/port/kfx_movie.cpp
     src/port/fsdl2.c
     src/port/kfx_video.c
+    src/port/kfx_gpoly.c
     src/port/kfx_flash.c
     src/port/kfx_unaligned.c
     src/port/kfx_toml.c
@@ -117,12 +117,13 @@ add_executable(frank_dk1
     src/port/kfx_sndconv.c
     src/port/kfx_harness.c
     src/port/kfx_fs.c
+    src/port/kfx_dircache.c
     src/port/kfx_sound.c
     src/port/kfx_stubs.c
     src/port/kfx_lua_stub.c
     $<TARGET_OBJECTS:kfx_engine>
 )
-target_include_directories(frank_dk1 PRIVATE src/port ${KFX_INCLUDES})
+target_include_directories(frank_dk1 PRIVATE src src/port src/ui ${KFX_INCLUDES})
 target_compile_definitions(frank_dk1 PRIVATE FW_NAME="frank-dk1" FW_VERSION="${FW_VERSION}"
     DK_BOARD="${FRANK_BOARD}" ${KFX_DEFINES})
 target_compile_options(frank_dk1 PRIVATE -fsigned-char -fno-short-enums)
@@ -131,6 +132,15 @@ target_link_libraries(frank_dk1 frank_video frank_audio frank_storage frank_inpu
 # the flash mirror of the game's files (src/port/kfx_flash.c): above the
 # firmware, below frank-kickstart's sectors (0xFBF000 on)
 set(KFX_FLASH_OFFSET 0x400000)
+# The image starts at the safe clocks, 378 / 66 / 66 MHz (CPU / PSRAM /
+# flash); the settings' ones (504 and the board's own top memory speeds) are
+# put to work at the start (src/port/kfx_cfg.c)
+target_compile_definitions(frank_dk1 PRIVATE FRANK_CPU_MHZ=378 FRANK_VREG=VREG_VOLTAGE_1_50
+    FRANK_PSRAM_MHZ=66 FRANK_FLASH_MHZ=66)
+target_link_options(frank_dk1 PRIVATE -Wl,--wrap=frank_reboot_clean)
+# core 1's stack in the scratch bank nothing else uses
+target_compile_definitions(frank_dk1 PRIVATE FRANK_CORE1_STACK=4096
+    FRANK_CORE1_STACK_SECTION=".scratch_y.core1_stack")
 target_compile_definitions(frank_dk1 PRIVATE KFX_FLASH_OFFSET=${KFX_FLASH_OFFSET}u)
 target_link_options(frank_dk1 PRIVATE -Wl,--defsym=__kfx_flash_offset=${KFX_FLASH_OFFSET})
 frank_firmware(frank_dk1 NAME frank-dk1)
@@ -148,12 +158,9 @@ set_source_files_properties(${SMK_SRC} src/port/kfx_movie.cpp PROPERTIES
 # the console's USB receive buffer: the SDK's 64 bytes take a packet a
 # millisecond; tools/put.py sends files through it (src/port/kfx_put.c)
 target_compile_definitions(frank_dk1 PRIVATE CFG_TUD_CDC_RX_BUFSIZE=1024 CFG_TUD_CDC_EP_BUFSIZE=512)
-option(DK_VIDEO_TEST "Show test bars for a minute before the game" OFF)
-if(DK_VIDEO_TEST)
-    target_compile_definitions(frank_dk1 PRIVATE DK_VIDEO_TEST=1)
-endif()
 # the heap watched (src/port/kfx_heapwatch.c)
 target_link_options(frank_dk1 PRIVATE -Wl,--wrap=_malloc_r -Wl,--wrap=_calloc_r -Wl,--wrap=_realloc_r -Wl,--wrap=_free_r)
+target_link_options(frank_dk1 PRIVATE -Wl,--wrap=disk_read -Wl,--wrap=disk_write -Wl,--wrap=disk_initialize)
 target_link_options(frank_dk1 PRIVATE -Wl,--no-enum-size-warning)
 
 # The engine's .data and .bss in PSRAM (its game state is megabytes); what is

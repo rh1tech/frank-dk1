@@ -1,3 +1,4 @@
+// Modified for frank-dk1 (RP2350 port), 2026. Changes are marked "frank-dk1:".
 /******************************************************************************/
 // Bullfrog Engine Emulation Library - for use to remake classic games like
 // Syndicate Wars, Magic Carpet or Dungeon Keeper.
@@ -29,6 +30,42 @@
 
 /******************************************************************************/
 /******************************************************************************/
+#ifdef FRANK_DK1 // frank-dk1: drawn by both cores (src/port/kfx_gpoly.c), the same pixels (tools/gpoly_test.sh)
+#include "kfx_gpoly.h"
+
+void draw_gpoly(struct PolyPoint *point_a, struct PolyPoint *point_b, struct PolyPoint *point_c)
+{
+    if (vec_mode != VM_QuadTextured)
+    {
+        ERRORLOG("unexpected vec_mode %d in draw_gpoly", vec_mode);
+        return;
+    }
+    const long ax = point_a->X, ay = point_a->Y, bx = point_b->X, by = point_b->Y, cx = point_c->X, cy = point_c->Y;
+    // (the engine's limit for a side is 16383)
+    if ((unsigned long)(ax + 8192) > 16383 || (unsigned long)(bx + 8192) > 16383 || (unsigned long)(cx + 8192) > 16383
+     || (unsigned long)(ay + 8192) > 16383 || (unsigned long)(by + 8192) > 16383 || (unsigned long)(cy + 8192) > 16383)
+        return;
+    if ((cx - ax) * (by - ay) - (bx - ax) * (cy - ay) >= 0)
+        return;
+    if ((ay < 0 && by < 0 && cy < 0) || (ay >= vec_window_height && by >= vec_window_height && cy >= vec_window_height))
+        return;
+    kgp_tri_uv_t one;
+    kgp_tri_uv_t *t = kfx_gpoly_open ? kfx_gpoly_next() : &one;
+    t->t.x[0] = ax; t->t.x[1] = bx; t->t.x[2] = cx;
+    t->t.y[0] = ay; t->t.y[1] = by; t->t.y[2] = cy;
+    t->t.kind = KGP_UV;
+    t->u[0] = point_a->U >> 16; t->u[1] = point_b->U >> 16; t->u[2] = point_c->U >> 16;
+    t->v[0] = point_a->V >> 16; t->v[1] = point_b->V >> 16; t->v[2] = point_c->V >> 16;
+    t->t.s[0] = point_a->S >> 16; t->t.s[1] = point_b->S >> 16; t->t.s[2] = point_c->S >> 16;
+    if (kfx_gpoly_open)
+    {
+        kfx_gpoly_commit(vec_map);
+        return;
+    }
+    const kgp_target_t to = {vec_screen, render_fade_tables, vec_screen_width, vec_window_width, vec_window_height};
+    kgp_draw(&to, &one.t, vec_map, 0xF);
+}
+#else
 static const long gpoly_countdown[] = { 0,-15,-14,-13,-12,-11,-10, -9,  -8, -7, -6, -5, -4, -3, -2, -1 };
 
 static const long gpoly_reptable[] = {
@@ -1349,3 +1386,4 @@ SKEWED_SCAN_ADJUST:
 }
 
 /******************************************************************************/
+#endif // FRANK_DK1

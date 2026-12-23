@@ -17,7 +17,7 @@ game's files on the microSD card. Built on
 
 The images are on the
 [releases page](https://github.com/rh1tech/frank-dk1/releases):
-`<board>_frank-dk1_1_00.uf2`. The keyboard and mouse go on the native USB
+`<board>_frank-dk1_2_00.uf2`. The keyboard and mouse go on the native USB
 port (its console on the UART), on the FRANK Nano and FRANK Zero on the
 PIO-USB port (the console on the native USB).
 
@@ -26,22 +26,25 @@ PIO-USB port (the console on the native USB).
 ![The campaign map](screenshots/campaign_map.png)
 ![Loading a level](screenshots/loading.png)
 ![The first level](screenshots/level.png)
-![Board settings in a level (F12)](screenshots/settings_level.png)
-![Board settings in the menus (F12)](screenshots/settings_menu.png)
+![First person: an imp's eyes](screenshots/first_person.png)
+![Paused (F12)](screenshots/paused.png)
+![Settings](screenshots/settings.png)
 
 The frames as the board sends them over HDMI (the M2, a USB capture stick).
 
 | | |
 |---|---|
-| CPU | RP2350B at 504 MHz (1.65 V), both cores |
+| CPU | RP2350B at 504 MHz (1.65 V), or 378 MHz in Settings; both cores draw |
 | Memory | 520 KB SRAM, 8 MB PSRAM (168 MHz), 16 MB flash (126 MHz) |
 | Video | 640×480@60 HDMI (HSTX): the menus 640×480, the game 320×200 doubled |
 | Sound | 44.1 kHz stereo over HDMI (or the board's I2S DAC): effects and speech, the CD's music, the films' sound |
-| Input | USB keyboard and mouse |
+| Input | USB keyboard and mouse (a gamepad works in the firmware's menus) |
 | Data | a KeeperFX 1.4.0 installation with your Dungeon Keeper CD's files, in `/keeper` on the card |
 
-Measured on the M2: the first level at 28–29 frames a second, the game's
-logic at its full 20 turns a second; the menus at about 15.
+Measured on the M2 in the first level: 60 frames a second, in step with the
+display, in the dungeon and in first person; 49 with the view zoomed all the
+way out; 53 at 378 MHz. The game's logic runs at its full 20 turns a second.
+A level loads in about 10 seconds, the game in about 11.
 
 ## Installing
 
@@ -79,14 +82,22 @@ over the USB console (the dev builds) at about 550 KB/s.
 `-level 1` to start in a level). The intro film plays at each start; any key
 or mouse button skips it.
 
-**Board settings** (F12, in the menus or in a level): the mouse's speed and
-its up and down, the music's and the effects' volume, the sound output (HDMI
-or the I2S DAC: the DAC by default where the board has one; the picture is
-plain DVI, which every monitor shows, until the sound goes to HDMI, and Del
-held at power-on brings DVI back and the sound to the DAC), a restart (asked twice). Arrow keys and Enter, or the mouse:
-`<` and `>` beside a value lower and raise it, a left click on its row raises
-it, a right click lowers it, the wheel too. The mouse settings are kept in
-`/keeper/frank.cfg`, the volumes in the game's own settings.
+**The menu** (F12, or Home on a gamepad; in the menus or in a level): back to
+the game, Settings, Restart (asked twice). In Settings:
+
+- *Picture*: scan lines, an FPS counter.
+- *Sound*: the output (the board's DAC, a HAT or PWM with the picture as plain
+  DVI, which every monitor shows, or HDMI; the board's speaker or headphones
+  where it has them), the music's and the sounds' volume.
+- *Mouse*: its speed, its up and down.
+- *System*: the CPU's clock (504 or 378 MHz), the PSRAM's and the flash's, the
+  welcome screen on or off.
+
+New clocks start with the next boot. If the board does not come up with them,
+it returns to the safe ones (378 / 66 / 66 MHz) by itself. Del held at
+power-on brings back DVI, the board's own sound output and the default clocks.
+The settings are in `/frank-dk1.ini` on the card, the volumes in the game's
+own settings.
 
 **The USB port.** The M2's port powers devices poorly: a 2.4 GHz mouse
 receiver behind a keyboard's hub dropped off the bus. If a device misbehaves,
@@ -119,6 +130,11 @@ PS/2 mouse's, which is off in that build.
   about twice what the game defines): the game state is 3.8 MB instead of
   KeeperFX's 51 MB. Single player only: no network play, no Lua (only mods
   and custom maps use it).
+- **Speed.** The view is triangles with 32×32 textures. They go into a queue
+  that both cores draw, each its own rows, in assembly; the textures in use are
+  kept in SRAM (`src/port/kfx_gpoly.c`), as are the view's geometry and the
+  list of what is where in depth. The picture is the engine's own to the pixel
+  (`tools/gpoly_test.sh` compares hundreds of thousands of triangles).
 - **Memory.** The engine's data in PSRAM (6 MB static, the rest heap), the
   rasterisers and the view renderer in SRAM. The level's textures, the sound
   banks and the converted sound live in a mirror in the flash
@@ -138,10 +154,12 @@ PS/2 mouse's, which is off in that build.
 - **The films** (`src/port/kfx_movie.cpp`): the CD's Smacker files decoded as
   they are read from the card (libsmackerdec), their Huffman tables (1.8 MB
   for the intro) in a part of the game state unused outside a level.
-- **The firmware's own screens:** the welcome screen with the boot's checks
-  and errors (`src/port/kfx_shell.c`, all of it drawn by code), the progress
-  bars over loading and flash copies (`kfx_progress.c`), the board settings
-  drawn with the game's own box and fonts (`kfx_settings.c`).
+- **The firmware's own screens** (`src/ui/`, `src/port/kfx_ui.c`): the welcome
+  screen, whose picture `tools/mkscene.py` renders, the settings, the paused
+  menu and the errors; they use the renderer's memory while the game waits
+  (`kfx_pool.h`). `tools/host_render.sh` draws them on a computer. The progress
+  bars over loading and flash copies: `kfx_progress.c`. The clocks and the
+  settings' file: `kfx_cfg.c`.
 - **USB** (frank-sdk): a mouse is read by its report descriptor (16-bit axes,
   report IDs, more buttons; `drivers/input/usbhid/hid_mouse.c`), and a hung
   enumeration restarts the USB host instead of leaving the mouse dead.
@@ -165,7 +183,6 @@ tools/prof.py LOG      # a "prof" sample dump as a table of functions
 ## Not yet
 
 - The FRANK Zero, the FRANK Next and the Olimex run (built, not run yet).
-- Both cores rendering the view (the textured spans are a quarter of a frame).
 - A mod's own music and speech (OGG/MP3 files); multiplayer.
 
 ## Credits
@@ -180,6 +197,8 @@ tools/prof.py LOG      # a "prof" sample dump as a table of functions
   films.
 - **centijson** by Martin Mitáš, MIT: the TOML and JSON configs.
 - **miniz** by Rich Geldreich, RAD Game Tools and Valve Software, MIT: zip.
+- **IM Fell English SC** by Igino Marini (the logo) and **Inter** by Rasmus
+  Andersson (the text), SIL OFL 1.1 (fonts/).
 - **frank-sdk** (github.com/rh1tech/frank-sdk): the boards, video, sound,
   input, storage; with the Raspberry Pi Pico SDK (BSD-3-Clause), TinyUSB
   (MIT), FatFs (ChaN).

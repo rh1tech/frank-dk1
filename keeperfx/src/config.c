@@ -177,6 +177,48 @@ TbBool skip_conf_spaces(const char *buf, int32_t *pos, long buflen)
   return ((*pos) < buflen);
 }
 
+#ifdef FRANK_DK1
+// frank-dk1: where the blocks of the file in memory start. The loaders look for each of up
+// to 500 numbered blocks from the file's beginning: 0.7 s for cubes.cfg in the PSRAM.
+#define CONF_INDEX_MAX 1024
+unsigned long conf_files_loaded; // LbFileLoadAt's count: another text may be at the same place
+static struct { int32_t pos; int32_t line; } conf_index[CONF_INDEX_MAX];
+static int conf_index_count;
+static const char *conf_index_buf;
+static long conf_index_len;
+static unsigned long conf_index_file;
+
+// false: too many blocks, look through the text
+static TbBool conf_index_make(const char *buf, long buflen)
+{
+    if (buf != conf_index_buf || buflen != conf_index_len || conf_index_file != conf_files_loaded)
+    {
+        conf_index_buf = buf;
+        conf_index_len = buflen;
+        conf_index_file = conf_files_loaded;
+        conf_index_count = 0;
+        text_line_number = 1;
+        int32_t pos = 0;
+        while (skip_conf_spaces(buf, &pos, buflen))
+        {
+            if (buf[pos] == '[')
+            {
+                if (conf_index_count >= CONF_INDEX_MAX)
+                {
+                    conf_index_count = -1;
+                    break;
+                }
+                conf_index[conf_index_count].pos = pos;
+                conf_index[conf_index_count].line = text_line_number;
+                conf_index_count++;
+            }
+            skip_conf_to_next_line(buf, &pos, buflen);
+        }
+    }
+    return conf_index_count >= 0;
+}
+#endif
+
 /**
  * Searches for start of INI file block with given name.
  * Starts at position given with pos, and sets it to position of block data.
@@ -186,8 +228,31 @@ short find_conf_block(const char *buf,int32_t *pos,long buflen,const char *block
 {
   text_line_number = 1;
   int blname_len = strlen(blockname);
+#ifdef FRANK_DK1
+  int next_block = -1;
+  if (*pos == 0 && conf_index_make(buf, buflen))
+      next_block = 0;
+  text_line_number = 1;
+#endif
   while ((*pos)+blname_len+2 < buflen)
   {
+#ifdef FRANK_DK1
+    if (next_block >= 0)
+    {
+        if (next_block >= conf_index_count)
+        {
+            *pos = buflen;
+            break;
+        }
+        *pos = conf_index[next_block].pos;
+        text_line_number = conf_index[next_block].line;
+        next_block++;
+        int32_t at = *pos + 1;
+        // (most are not the one: seen without going to the line's end)
+        if (at + blname_len + 2 < buflen && skip_conf_spaces(buf, &at, buflen) && strncasecmp(&buf[at], blockname, blname_len) != 0)
+            continue;
+    }
+#endif
     // Skipping starting spaces
     if (!skip_conf_spaces(buf,pos,buflen))
       break;

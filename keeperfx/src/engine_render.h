@@ -105,7 +105,13 @@ struct stripey_line {
 };
 
 extern struct stripey_line colored_stripey_lines[];
+#ifdef FRANK_DK1
+// frank-dk1: in the block shared with what works while it does not (src/port/kfx_pool.h)
+#include "kfx_pool.h"
+#define poly_pool (*(unsigned char (*)[POLY_POOL_SIZE])kfx_pool)
+#else
 extern unsigned char poly_pool[POLY_POOL_SIZE];
+#endif
 extern unsigned char *poly_pool_end;
 extern long cells_away;
 extern float hud_scale;

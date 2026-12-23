@@ -1,3 +1,4 @@
+// Modified for frank-dk1 (RP2350 port), 2026. Changes are marked "frank-dk1:".
 /******************************************************************************/
 // Bullfrog Engine Emulation Library - for use to remake classic games like
 // Syndicate Wars, Magic Carpet or Dungeon Keeper.
@@ -1926,7 +1927,7 @@ static inline void LbDrawPixelClipSolid(long x, long y, TbPixel colour)
     *buf = colour;
 }
 
-void LbDrawCircleOutline(long x, long y, long radius, TbPixel colour)
+KFX_IN_FLASH void LbDrawCircleOutline(long x, long y, long radius, TbPixel colour)
 {
     int na;
     int nb;

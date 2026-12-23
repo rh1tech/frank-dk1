@@ -21,6 +21,8 @@
 #define NSLOT 4 /* line buffers: the DMA reads one up to two lines after the callback */
 
 static uint16_t pal[2][256] __attribute__((aligned(4)));
+static uint16_t pal_dim[256] __attribute__((aligned(4))); /* the scan lines' */
+static volatile int scan_level;
 static uint32_t line_buf[NSLOT][KV_OUT_W / 2];
 static uint32_t black_line[KV_OUT_W / 2];
 
@@ -240,6 +242,14 @@ static void __not_in_flash_func(on_line)(uint32_t out_line, psxv_line_t *line)
         line->mode = PSXV_LINE_NATIVE;
         return;
     }
+    if (scan_level) {
+        /* the second line of each row darker: every line its own buffer */
+        const uint32_t *src = (const uint32_t *)(s->frame + (row2 >> 1) * 320);
+        to_rgb(dst, src, 320 / 4, row2 & 1 ? pal_dim : p);
+        line->pixels = (const uint16_t *)dst;
+        line->mode = PSXV_LINE_DOUBLE;
+        return;
+    }
     uint32_t *pair = line_buf[(out_line >> 1) & (NSLOT - 1)];
     if (!(row2 & 1)) {
         const uint32_t *src = (const uint32_t *)(s->frame + (row2 >> 1) * 320);
@@ -282,6 +292,32 @@ void kv_set_source(const uint8_t *frame, int w, int h)
     src_pending = true;
 }
 
+static void dim(const uint16_t *from)
+{
+    const uint32_t k = 32u - (uint32_t)scan_level * 3u; /* of 32: down to nearly black */
+    for (int i = 0; i < 256; i++) {
+        const uint32_t c = from[i];
+        pal_dim[i] = (uint16_t)(((c >> 10) * k >> 5) << 10 | ((c >> 5 & 31) * k >> 5) << 5 | (c & 31) * k >> 5);
+    }
+}
+
+void kv_set_scanlines(int level)
+{
+    scan_level = level < 0 ? 0 : level > 10 ? 10 : level;
+    dim(pal[pal_pending >= 0 ? pal_pending : pal_front]);
+}
+
+void kv_pace(void)
+{
+    const uint32_t t0 = time_us_32();
+    while (oodd && time_us_32() - t0 < 40) {
+        const uint32_t r = oready_gen == ogen ? oready : 0, want = oshown + 3;
+        if (r >= oph || r >= want)
+            return;
+        tight_loop_contents();
+    }
+}
+
 void kv_set_palette(const uint8_t *rgb, int stride)
 {
     while (pal_pending >= 0)
@@ -289,6 +325,8 @@ void kv_set_palette(const uint8_t *rgb, int stride)
     int n = pal_front ^ 1;
     for (int i = 0; i < 256; i++, rgb += stride)
         pal[n][i] = (uint16_t)((rgb[2] >> 3) << 10 | (rgb[1] >> 3) << 5 | rgb[0] >> 3);
+    if (scan_level)
+        dim(pal[n]);
     __dmb();
     pal_pending = n;
 }
@@ -333,6 +371,8 @@ void kv_show_overlay(const uint8_t *frame, const uint8_t *rgb, int stride)
         overlay_off = true; /* at the frame's end, with any new source */
     }
 }
+
+bool kv_overlay_shown(void) { return overlay != NULL; }
 
 uint32_t kv_stream_late(void) { return stream_late; }
 uint32_t kv_stream_missing(void) { return stream_missing; }

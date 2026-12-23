@@ -68,6 +68,9 @@
 #ifdef FRANK_DK1
 #include "kfx_sprcache.h"
 #endif
+#ifdef FRANK_DK1
+#include "kfx_gpoly.h"
+#endif
 #include "post_inc.h"
 
 #ifdef __cplusplus
@@ -400,14 +403,61 @@ unsigned char const height_masks[] = {
 // View distance related
 struct MinMax minmaxs[MINMAX_LENGTH];
 unsigned char *getpoly;
+#ifndef FRANK_DK1 // frank-dk1: engine_render.h
 unsigned char poly_pool[POLY_POOL_SIZE];
+#endif
 unsigned char *poly_pool_end;
 struct BasicQ *buckets[BUCKETS_COUNT];
+#ifdef FRANK_DK1
+// frank-dk1: a bit for each bucket in use, in SRAM: the 16 KB of buckets in the PSRAM
+// are neither cleared nor read through each frame
+#define SRAM_BSS(name) __attribute__((section(".sram_bss." name)))
+static unsigned long bucket_used[(BUCKETS_COUNT + 31) / 32] SRAM_BSS("bucket_used");
+#define BUCKET_IS_USED(i) ((bucket_used[(unsigned)(i) >> 5] >> ((i) & 31)) & 1)
+#define BUCKET_FIRST(i) (BUCKET_IS_USED(i) ? buckets[i] : NULL)
+#define BUCKET_SET(i, item) do { bucket_used[(unsigned)(i) >> 5] |= 1UL << ((i) & 31); buckets[i] = (item); } while (0)
+// the next bucket in use below I, or -1
+static inline long bucket_below(long i)
+{
+    long w = i >> 5;
+    unsigned long m = bucket_used[w] & ((1UL << (i & 31)) - 1);
+    while (m == 0)
+    {
+        if (--w < 0)
+            return -1;
+        m = bucket_used[w];
+    }
+    return (w << 5) + 31 - __builtin_clzl(m);
+}
+// The isometric view's triangles as src/port/kfx_gpoly.c draws them, in SRAM; the
+// ones over TILE_POOL go to poly_pool as before
+#define QK_FrankTile 64
+#define TILE_POOL 1200
+struct BucketKindTile // 24 bytes
+{
+    struct BasicQ *next; // as struct BasicQ
+    unsigned char kind;
+    unsigned short block;
+    kgp_tri_t t;
+};
+_Static_assert(offsetof(struct BucketKindTile, kind) == offsetof(struct BasicQ, kind)
+    && sizeof(((struct BasicQ *)0)->kind) == 1, "struct BasicQ");
+static struct BucketKindTile tile_pool[TILE_POOL] SRAM_BSS("tile_pool");
+static int tile_count;
+#else
+#define BUCKET_FIRST(i) buckets[i]
+#define BUCKET_SET(i, item) buckets[i] = (item)
+#endif
 long cells_away;
 long max_i_can_see;
 const int MAX_I_CAN_SEE_OVERHEAD = (MINMAX_LENGTH/2)-2;
+#ifdef FRANK_DK1 // frank-dk1: the grid's corners, read many times, in SRAM
+struct EngineCol ecs1[MINMAX_LENGTH-1] SRAM_BSS("ecs1");
+struct EngineCol ecs2[MINMAX_LENGTH-1] SRAM_BSS("ecs2");
+#else
 struct EngineCol ecs1[MINMAX_LENGTH-1];
 struct EngineCol ecs2[MINMAX_LENGTH-1];
+#endif
 struct EngineCol *front_ec;
 struct EngineCol *back_ec;
 float hud_scale;
@@ -987,9 +1037,9 @@ static struct BasicQ *get_bucket_item(int min_cor_z, enum QKinds kind, size_t si
     struct BasicQ * kspr;
     kspr = (struct BasicQ *)getpoly;
     getpoly += size;
-    kspr->next = buckets[bckt_idx];
+    kspr->next = BUCKET_FIRST(bckt_idx);
     kspr->kind = kind;
-    buckets[bckt_idx] = (struct BasicQ *)kspr;
+    BUCKET_SET(bckt_idx, (struct BasicQ *)kspr);
     return kspr;
 }
 
@@ -1132,7 +1182,7 @@ static void fill_in_points_perspective(struct Camera *cam, long bstl_x, long bst
     }
 }
 
-static void fill_in_points_cluedo(struct Camera *cam, long bstl_x, long bstl_y, struct MinMax *mm)
+KFX_IN_FLASH static void fill_in_points_cluedo(struct Camera *cam, long bstl_x, long bstl_y, struct MinMax *mm)
 {
     if ((bstl_y < 0) || (bstl_y > game.map_subtiles_y-1)) {
         return;
@@ -2393,9 +2443,9 @@ static void create_line_element(long a1, long a2, long a3, long a4, long bckt_id
         bckt_idx = 0;
     poly = (struct BucketKindSlabSelector *)getpoly;
     getpoly += sizeof(struct BucketKindSlabSelector);
-    poly->b.next = buckets[bckt_idx];
+    poly->b.next = BUCKET_FIRST(bckt_idx);
     poly->b.kind = QK_SlabSelector;
-    buckets[bckt_idx] = (struct BasicQ *)poly;
+    BUCKET_SET(bckt_idx, (struct BasicQ *)poly);
     if (pixel_size > 0)
     {
         poly->p.X = a1 / pixel_size;
@@ -2426,9 +2476,9 @@ static void create_line_segment(struct EngineCoord *start, struct EngineCoord *e
     // Add to bucket
     poly = (struct BucketKindSlabSelector *)getpoly;
     getpoly += sizeof(struct BucketKindSlabSelector);
-    poly->b.next = buckets[bckt_idx];
+    poly->b.next = BUCKET_FIRST(bckt_idx);
     poly->b.kind = QK_SlabSelector;
-    buckets[bckt_idx] = (struct BasicQ *)poly;
+    BUCKET_SET(bckt_idx, (struct BasicQ *)poly);
     // Fill parameters
     if (pixel_size > 0)
     {
@@ -2639,7 +2689,7 @@ void create_map_volume_box(long x, long y, long z, long line_color)
     map_volume_box.color = box_color;
 }
 
-void create_fancy_map_volume_box(struct RoomSpace roomspace, long x, long y, long z, long color, TbBool show_outer_box)
+KFX_IN_FLASH void create_fancy_map_volume_box(struct RoomSpace roomspace, long x, long y, long z, long color, TbBool show_outer_box)
 {
     long line_color = color;
     if (show_outer_box)
@@ -2914,9 +2964,9 @@ static void do_a_trig_gourad_tr(struct EngineCoord *engine_coordinate_1, struct 
                 triangle_bucket_near_1 = (struct BucketKindPolygonNearFP *)getpoly;
                 getpoly += sizeof(struct BucketKindPolygonNearFP);
                 triangle_bucket_near_1->subtype = splittypes[16 * (engine_coordinate_3->clip_flags & 3) + 4 * (engine_coordinate_1->clip_flags & 3) + (engine_coordinate_2->clip_flags & 3)];
-                triangle_bucket_near_1->b.next = buckets[divided_z];
+                triangle_bucket_near_1->b.next = BUCKET_FIRST(divided_z);
                 triangle_bucket_near_1->b.kind = QK_PolygonNearFP;
-                buckets[divided_z] = &triangle_bucket_near_1->b;
+                BUCKET_SET(divided_z, &triangle_bucket_near_1->b);
                 triangle_bucket_near_1->block = textr_idx;
                 triangle_bucket_near_1->vertex_first.X = engine_coordinate_1->view_width;
                 triangle_bucket_near_1->vertex_first.Y = engine_coordinate_1->view_height;
@@ -3023,9 +3073,9 @@ static void do_a_trig_gourad_tr(struct EngineCoord *engine_coordinate_1, struct 
                             triangle_bucket_near_4 = (struct BucketKindPolygonNearFP *)getpoly;
                             getpoly += sizeof(struct BucketKindPolygonNearFP);
                             triangle_bucket_near_4->subtype = splittypes[16 * (engine_coordinate_3->clip_flags & 3) + 4 * (engine_coordinate_1->clip_flags & 3) + (engine_coordinate_2->clip_flags & 3)];
-                            triangle_bucket_near_4->b.next = buckets[divided_z];
+                            triangle_bucket_near_4->b.next = BUCKET_FIRST(divided_z);
                             triangle_bucket_near_4->b.kind = QK_PolygonNearFP;
-                            buckets[divided_z] = &triangle_bucket_near_4->b;
+                            BUCKET_SET(divided_z, &triangle_bucket_near_4->b);
                             triangle_bucket_near_4->block = textr_idx;
                             triangle_bucket_near_1->coordinate_first.x = engine_coordinate_1->x;
                             triangle_bucket_near_1->coordinate_first.y = engine_coordinate_1->y;
@@ -3075,9 +3125,9 @@ static void do_a_trig_gourad_tr(struct EngineCoord *engine_coordinate_1, struct 
                         triangle_bucket_near_3 = (struct BucketKindPolygonNearFP *)getpoly;
                         getpoly += sizeof(struct BucketKindPolygonNearFP);
                         triangle_bucket_near_3->subtype = splittypes[16 * (engine_coordinate_3->clip_flags & 3) + 4 * (engine_coordinate_1->clip_flags & 3) + (engine_coordinate_2->clip_flags & 3)];
-                        triangle_bucket_near_3->b.next = buckets[divided_z];
+                        triangle_bucket_near_3->b.next = BUCKET_FIRST(divided_z);
                         triangle_bucket_near_3->b.kind = QK_PolygonNearFP;
-                        buckets[divided_z] = &triangle_bucket_near_3->b;
+                        BUCKET_SET(divided_z, &triangle_bucket_near_3->b);
                         triangle_bucket_near_3->block = textr_idx;
                         triangle_bucket_near_1->coordinate_first.x = engine_coordinate_1->x;
                         triangle_bucket_near_1->coordinate_first.y = engine_coordinate_1->y;
@@ -3159,9 +3209,9 @@ static void do_a_trig_gourad_tr(struct EngineCoord *engine_coordinate_1, struct 
                         triangle_bucket_near_2 = (struct BucketKindPolygonNearFP *)getpoly;
                         getpoly += sizeof(struct BucketKindPolygonNearFP);
                         triangle_bucket_near_2->subtype = splittypes[16 * (engine_coordinate_3->clip_flags & 3) + 4 * (engine_coordinate_1->clip_flags & 3) + (engine_coordinate_2->clip_flags & 3)];
-                        triangle_bucket_near_2->b.next = buckets[divided_z];
+                        triangle_bucket_near_2->b.next = BUCKET_FIRST(divided_z);
                         triangle_bucket_near_2->b.kind = QK_PolygonNearFP;
-                        buckets[divided_z] = &triangle_bucket_near_2->b;
+                        BUCKET_SET(divided_z, &triangle_bucket_near_2->b);
                         triangle_bucket_near_2->block = textr_idx;
                         triangle_bucket_near_1->coordinate_second.x = engine_coordinate_2->x;
                         triangle_bucket_near_1->coordinate_second.y = engine_coordinate_2->y;
@@ -3263,9 +3313,9 @@ static void do_a_trig_gourad_tr(struct EngineCoord *engine_coordinate_1, struct 
             {
                 triangle_bucket_far = (struct BucketKindPolygonStandard *)getpoly;
                 getpoly += sizeof(struct BucketKindPolygonStandard);
-                triangle_bucket_far->b.next = buckets[divided_z];
+                triangle_bucket_far->b.next = BUCKET_FIRST(divided_z);
                 triangle_bucket_far->b.kind = QK_PolygonStandard;
-                buckets[divided_z] = &triangle_bucket_far->b;
+                BUCKET_SET(divided_z, &triangle_bucket_far->b);
 
                 triangle_bucket_far->block = textr_idx;
                 triangle_bucket_far->vertex_first.X = engine_coordinate_1->view_width;
@@ -3383,9 +3433,9 @@ static void do_a_trig_gourad_bl(struct EngineCoord *engine_coordinate_1, struct 
                 triangle_bucket_near_1 = (struct BucketKindPolygonNearFP *)getpoly;
                 getpoly += sizeof(struct BucketKindPolygonNearFP);
                 triangle_bucket_near_1->subtype = splittypes[16 * (engine_coordinate_3->clip_flags & 3) + 4 * (engine_coordinate_1->clip_flags & 3) + (engine_coordinate_2->clip_flags & 3)];
-                triangle_bucket_near_1->b.next = buckets[divided_z];
+                triangle_bucket_near_1->b.next = BUCKET_FIRST(divided_z);
                 triangle_bucket_near_1->b.kind = QK_PolygonNearFP;
-                buckets[divided_z] = &triangle_bucket_near_1->b;
+                BUCKET_SET(divided_z, &triangle_bucket_near_1->b);
                 triangle_bucket_near_1->block = argument4;
 
                 triangle_bucket_near_1->vertex_first.X = engine_coordinate_1->view_width;
@@ -3493,9 +3543,9 @@ static void do_a_trig_gourad_bl(struct EngineCoord *engine_coordinate_1, struct 
                             triangle_bucket_near_4 = (struct BucketKindPolygonNearFP *)getpoly;
                             getpoly += sizeof(struct BucketKindPolygonNearFP);
                             triangle_bucket_near_4->subtype = splittypes[16 * (engine_coordinate_3->clip_flags & 3) + 4 * (engine_coordinate_1->clip_flags & 3) + (engine_coordinate_2->clip_flags & 3)];
-                            triangle_bucket_near_4->b.next = buckets[divided_z];
+                            triangle_bucket_near_4->b.next = BUCKET_FIRST(divided_z);
                             triangle_bucket_near_4->b.kind = QK_PolygonNearFP;
-                            buckets[divided_z] = &triangle_bucket_near_4->b;
+                            BUCKET_SET(divided_z, &triangle_bucket_near_4->b);
                             triangle_bucket_near_4->block = argument4;
                             triangle_bucket_near_1->coordinate_first.x = engine_coordinate_1->x;
                             triangle_bucket_near_1->coordinate_first.y = engine_coordinate_1->y;
@@ -3545,9 +3595,9 @@ static void do_a_trig_gourad_bl(struct EngineCoord *engine_coordinate_1, struct 
                         triangle_bucket_near_3 = (struct BucketKindPolygonNearFP *)getpoly;
                         getpoly += sizeof(struct BucketKindPolygonNearFP);
                         triangle_bucket_near_3->subtype = splittypes[16 * (engine_coordinate_3->clip_flags & 3) + 4 * (engine_coordinate_1->clip_flags & 3) + (engine_coordinate_2->clip_flags & 3)];
-                        triangle_bucket_near_3->b.next = buckets[divided_z];
+                        triangle_bucket_near_3->b.next = BUCKET_FIRST(divided_z);
                         triangle_bucket_near_3->b.kind = QK_PolygonNearFP;
-                        buckets[divided_z] = &triangle_bucket_near_3->b;
+                        BUCKET_SET(divided_z, &triangle_bucket_near_3->b);
                         triangle_bucket_near_3->block = argument4;
                         triangle_bucket_near_1->coordinate_first.x = engine_coordinate_1->x;
                         triangle_bucket_near_1->coordinate_first.y = engine_coordinate_1->y;
@@ -3629,9 +3679,9 @@ static void do_a_trig_gourad_bl(struct EngineCoord *engine_coordinate_1, struct 
                         triangle_bucket_near_2 = (struct BucketKindPolygonNearFP *)getpoly;
                         getpoly += sizeof(struct BucketKindPolygonNearFP);
                         triangle_bucket_near_2->subtype = splittypes[16 * (engine_coordinate_3->clip_flags & 3) + 4 * (engine_coordinate_1->clip_flags & 3) + (engine_coordinate_2->clip_flags & 3)];
-                        triangle_bucket_near_2->b.next = buckets[divided_z];
+                        triangle_bucket_near_2->b.next = BUCKET_FIRST(divided_z);
                         triangle_bucket_near_2->b.kind = QK_PolygonNearFP;
-                        buckets[divided_z] = &triangle_bucket_near_2->b;
+                        BUCKET_SET(divided_z, &triangle_bucket_near_2->b);
                         triangle_bucket_near_2->block = argument4;
                         triangle_bucket_near_1->coordinate_second.x = engine_coordinate_2->x;
                         triangle_bucket_near_1->coordinate_second.y = engine_coordinate_2->y;
@@ -3733,9 +3783,9 @@ static void do_a_trig_gourad_bl(struct EngineCoord *engine_coordinate_1, struct 
             {
                 triangle_bucket_far = (struct BucketKindPolygonStandard *)getpoly;
                 getpoly += sizeof(struct BucketKindPolygonStandard);
-                triangle_bucket_far->b.next = buckets[divided_z];
+                triangle_bucket_far->b.next = BUCKET_FIRST(divided_z);
                 triangle_bucket_far->b.kind = QK_PolygonStandard;
-                buckets[divided_z] = &triangle_bucket_far->b;
+                BUCKET_SET(divided_z, &triangle_bucket_far->b);
                 triangle_bucket_far->block = argument4;
 
                 triangle_bucket_far->vertex_first.X = engine_coordinate_1->view_width;
@@ -4219,6 +4269,26 @@ static void do_a_plane_of_engine_columns_perspective(long stl_x, long stl_y, lon
     }
 }
 
+#ifdef FRANK_DK1
+// frank-dk1: one of the four below as a tile_pool entry; false: no room
+static inline TbBool tile_add(int bucket_index, const struct EngineCoord *ec1, const struct EngineCoord *ec2,
+    const struct EngineCoord *ec3, unsigned short textr_id, int s1, int s2, int s3, TbBool lower)
+{
+    if (tile_count >= TILE_POOL)
+        return false;
+    struct BucketKindTile *p = &tile_pool[tile_count++];
+    p->next = BUCKET_FIRST(bucket_index);
+    p->kind = QK_FrankTile;
+    p->block = textr_id;
+    p->t.x[0] = ec1->view_width;  p->t.x[1] = ec2->view_width;  p->t.x[2] = ec3->view_width;
+    p->t.y[0] = ec1->view_height; p->t.y[1] = ec2->view_height; p->t.y[2] = ec3->view_height;
+    p->t.s[0] = s1 >> 8;          p->t.s[1] = s2 >> 8;          p->t.s[2] = s3 >> 8;
+    p->t.kind = lower ? KGP_LOWER : KGP_UPPER;
+    BUCKET_SET(bucket_index, (struct BasicQ *)p);
+    return true;
+}
+#endif
+
 static void do_a_gpoly_gourad_tr(struct EngineCoord *ec1, struct EngineCoord *ec2, struct EngineCoord *ec3, short textr_id, int a5)
 {
     //BucketKindPolygonStandard in this function could also be BucketKindPolygonSimple or BucketKindBasicUnk10 idk all 3 pretty similar
@@ -4245,15 +4315,28 @@ static void do_a_gpoly_gourad_tr(struct EngineCoord *ec1, struct EngineCoord *ec
         z = ec3->z;
         current_polygon_bucket = (struct BucketKindPolygonStandard *)getpoly;
         bucket_index = z / 16;
+#ifdef FRANK_DK1
+        {
+            int s1 = ec1->shade_intensity, s2 = ec2->shade_intensity, s3 = ec3->shade_intensity;
+            if ( a5 >= 0 )
+            {
+                s1 = (4 * s1 * (a5 + 0x4000)) >> 17;
+                s2 = (4 * s2 * (a5 + 0x4000)) >> 17;
+                s3 = (4 * s3 * (a5 + 0x4000)) >> 17;
+            }
+            if (tile_add(bucket_index, ec1, ec2, ec3, textr_id, s1, s2, s3, false))
+                return;
+        }
+#endif
         if ( getpoly < poly_pool_end )
         {
             polygon_bucket_ptr = (struct BucketKindPolygonStandard *)getpoly;
-            previous_bucket_item = buckets[bucket_index];
+            previous_bucket_item = BUCKET_FIRST(bucket_index);
             getpoly += sizeof(struct BucketKindPolygonStandard);
             current_polygon_bucket->b.next = previous_bucket_item;
             polypoint1 = &current_polygon_bucket->vertex_first;
             current_polygon_bucket->b.kind = 0;
-            buckets[bucket_index] = &current_polygon_bucket->b;
+            BUCKET_SET(bucket_index, &current_polygon_bucket->b);
             current_polygon_bucket->block = textr_id;
             ec1_fieldA = ec1->shade_intensity;
             ec2_fieldA = ec2->shade_intensity;
@@ -4305,14 +4388,19 @@ static void do_a_gpoly_unlit_tr(struct EngineCoord *ec1, struct EngineCoord *ec2
         z = ec3->z;
         current_polygon_bucket = (struct BucketKindPolygonStandard *)getpoly;
         bucket_index = z / 16;
+#ifdef FRANK_DK1
+        if (tile_add(bucket_index, ec1, ec2, ec3, textr_id, ec1->shade_intensity + 3072, ec2->shade_intensity + 3072,
+            ec3->shade_intensity + 3072, false))
+            return;
+#endif
         if ( getpoly < poly_pool_end )
         {
             polygon_bucket = (struct BucketKindPolygonStandard *)getpoly;
-            previous_bucket_item = buckets[bucket_index];
+            previous_bucket_item = BUCKET_FIRST(bucket_index);
             getpoly += sizeof(struct BucketKindPolygonStandard);
             current_polygon_bucket->b.next = previous_bucket_item;
             current_polygon_bucket->b.kind = 0;
-            buckets[bucket_index] = &current_polygon_bucket->b;
+            BUCKET_SET(bucket_index, &current_polygon_bucket->b);
             current_polygon_bucket->block = textr_id;
             current_polygon_bucket->vertex_first.X = ec1->view_width;
             current_polygon_bucket->vertex_first.Y = ec1->view_height;
@@ -4352,13 +4440,18 @@ static void do_a_gpoly_unlit_bl(struct EngineCoord *ec1, struct EngineCoord *ec2
         z = ec3->z;
         current_polygon_bucket = (struct BucketKindPolygonStandard *)getpoly;
         bucket_index = z / 16;
+#ifdef FRANK_DK1
+        if (tile_add(bucket_index, ec1, ec2, ec3, textr_id, ec1->shade_intensity + 3072, ec2->shade_intensity + 3072,
+            ec3->shade_intensity + 3072, true))
+            return;
+#endif
         if ( getpoly < poly_pool_end )
         {
-        next_bucket_item = buckets[bucket_index];
+        next_bucket_item = BUCKET_FIRST(bucket_index);
         getpoly += sizeof(struct BucketKindPolygonStandard);
         current_polygon_bucket->b.next = next_bucket_item;
         current_polygon_bucket->b.kind = 0;
-        buckets[bucket_index] = &current_polygon_bucket->b;
+        BUCKET_SET(bucket_index, &current_polygon_bucket->b);
         current_polygon_bucket->block = textr_id;
         current_polygon_bucket->vertex_first.X = ec1->view_width;
         current_polygon_bucket->vertex_first.Y = ec1->view_height;
@@ -4405,15 +4498,28 @@ static void do_a_gpoly_gourad_bl(struct EngineCoord *ec1, struct EngineCoord *ec
         z = ec3->z;
         current_polygon_bucket = (struct BucketKindPolygonStandard *)getpoly;
         zdiv16 = z / 16;
+#ifdef FRANK_DK1
+        {
+            int s1 = ec1->shade_intensity, s2 = ec2->shade_intensity, s3 = ec3->shade_intensity;
+            if ( a5 >= 0 )
+            {
+                s1 = (4 * s1 * (a5 + 0x4000)) >> 17;
+                s2 = (4 * s2 * (a5 + 0x4000)) >> 17;
+                s3 = (4 * s3 * (a5 + 0x4000)) >> 17;
+            }
+            if (tile_add(zdiv16, ec1, ec2, ec3, textr_id, s1, s2, s3, true))
+                return;
+        }
+#endif
         if ( getpoly < poly_pool_end )
         {
             poly_ptr = (struct BucketKindPolygonStandard *)getpoly;
-            previous_bucket_item = buckets[zdiv16];
+            previous_bucket_item = BUCKET_FIRST(zdiv16);
             getpoly += sizeof(struct BucketKindPolygonStandard);
             current_polygon_bucket->b.next = previous_bucket_item;
             polypoint1 = &current_polygon_bucket->vertex_first;
             current_polygon_bucket->b.kind = 0;
-            buckets[zdiv16] = &current_polygon_bucket->b;
+            BUCKET_SET(zdiv16, &current_polygon_bucket->b);
             current_polygon_bucket->block = textr_id;
             ec1_fieldA = ec1->shade_intensity;
             ec2_fieldA = ec2->shade_intensity;
@@ -4445,7 +4551,7 @@ static void do_a_gpoly_gourad_bl(struct EngineCoord *ec1, struct EngineCoord *ec
     }
 }
 
-static void do_a_plane_of_engine_columns_cluedo(long stl_x, long stl_y, long plane_start, long plane_end)
+KFX_IN_FLASH static void do_a_plane_of_engine_columns_cluedo(long stl_x, long stl_y, long plane_start, long plane_end)
 {
     if ((stl_y < 1) || (stl_y > (game.map_subtiles_y - 1))) {
         return;
@@ -4932,7 +5038,7 @@ static void process_keeper_flame_on_sprite(struct BucketKindJontySprite* jspr, l
 }
 
 static unsigned short get_thing_shade(struct Thing* thing);
-static void draw_fastview_mapwho(struct Camera *cam, struct BucketKindJontySprite *jspr)
+KFX_IN_FLASH static void draw_fastview_mapwho(struct Camera *cam, struct BucketKindJontySprite *jspr)
 {
     unsigned short flg_mem;
     unsigned char alpha_mem;
@@ -6601,13 +6707,30 @@ static void display_drawlist(void) // Draws isometric and 1st person view. Not f
     render_alpha = (unsigned char *)&alpha_sprite_table;
     render_problems = 0;
     thing_pointed_at = 0;
+#ifdef FRANK_DK1 // frank-dk1: draw_gpoly's queue
+    kfx_gpoly_begin(vec_screen, render_fade_tables, vec_screen_width, vec_window_width, vec_window_height);
+#endif
 
     // The bucket list is the final step in drawing something to the screen. Visuals are added to the bucket list in previous functions.
+#ifdef FRANK_DK1
+    for (bucket_num = bucket_below(BUCKETS_COUNT); bucket_num > 0; bucket_num = bucket_below(bucket_num))
+#else
     for (bucket_num = BUCKETS_COUNT-1; bucket_num > 0; bucket_num--)
+#endif
     {
-        for (item.b = buckets[bucket_num]; item.b != NULL; item.b = item.b->next)
+        for (item.b = BUCKET_FIRST(bucket_num); item.b != NULL; item.b = item.b->next)
         {
             //JUSTLOG("%d",(int)item.b->kind);
+#ifdef FRANK_DK1 // frank-dk1: the triangles queued for both cores are drawn before anything else
+            if (item.b->kind == QK_FrankTile)
+            {
+                const struct BucketKindTile *tile = (const struct BucketKindTile *)item.b;
+                kfx_gpoly_add(&tile->t, block_ptrs[tile->block]);
+                continue;
+            }
+            if (item.b->kind != QK_PolygonStandard && item.b->kind != QK_PolygonNearFP)
+                kfx_gpoly_flush();
+#endif
             switch ( item.b->kind )
             {
             case QK_PolygonStandard: // All textured polygons for isometric and 'far' textures in 1st person view
@@ -6776,6 +6899,9 @@ static void display_drawlist(void) // Draws isometric and 1st person view. Not f
             }
         }
     }
+#ifdef FRANK_DK1
+    kfx_gpoly_end();
+#endif
     if (render_problems > 0)
       WARNLOG("Incurred %lu rendering problems; last was with poly kind %ld",render_problems,render_prob_kind);
 }
@@ -6890,7 +7016,12 @@ void draw_view(struct Camera *cam, unsigned char a2)
     long z = cam->mappos.z.val;
 
     getpoly = poly_pool;
+#ifdef FRANK_DK1
+    memset(bucket_used, 0, sizeof(bucket_used));
+    tile_count = 0;
+#else
     memset(buckets, 0, sizeof(buckets));
+#endif
 #ifndef FRANK_DK1 // frank-dk1: a bump allocator, each item written before use: 256 KB of PSRAM a frame saved
     memset(poly_pool, 0, sizeof(poly_pool));
 #endif
@@ -6960,7 +7091,12 @@ void draw_view(struct Camera *cam, unsigned char a2)
 static void clear_fast_bucket_list(void)
 {
     getpoly = poly_pool;
+#ifdef FRANK_DK1
+    memset(bucket_used, 0, sizeof(bucket_used));
+    tile_count = 0;
+#else
     memset(buckets, 0, sizeof(buckets));
+#endif
 }
 
 static void draw_texturedquad_block(struct BucketKindTexturedQuad *txquad)
@@ -7040,9 +7176,13 @@ static void display_fast_drawlist(struct Camera *cam) // Draws frontview only. N
     render_problems = 0;
     thing_pointed_at = 0;
 
+#ifdef FRANK_DK1
+    for (bucket_num = bucket_below(BUCKETS_COUNT); bucket_num >= 0; bucket_num = bucket_below(bucket_num))
+#else
     for (bucket_num = BUCKETS_COUNT-1; bucket_num >= 0; bucket_num--)
+#endif
     {
-        for (item.b = buckets[bucket_num]; item.b != NULL; item.b = item.b->next)
+        for (item.b = BUCKET_FIRST(bucket_num); item.b != NULL; item.b = item.b->next)
         {
             switch (item.b->kind)
             {
@@ -7177,9 +7317,9 @@ static void add_thing_sprite_to_polypool(struct Thing *thing, long scr_x, long s
         bckt_idx = 0;
     poly = (struct BucketKindJontySprite *)getpoly;
     getpoly += sizeof(struct BucketKindJontySprite);
-    poly->b.next = buckets[bckt_idx];
+    poly->b.next = BUCKET_FIRST(bckt_idx);
     poly->b.kind = QK_JontySprite;
-    buckets[bckt_idx] = (struct BasicQ *)poly;
+    BUCKET_SET(bckt_idx, (struct BasicQ *)poly);
     poly->thing = thing;
     if (pixel_size > 0)
     {
@@ -7199,9 +7339,9 @@ static void add_spinning_key_to_polypool(struct Thing *thing, long scr_x, long s
       bckt_idx = 0;
     poly = (struct BucketKindJontySprite *)getpoly;
     getpoly += sizeof(struct BucketKindJontySprite);
-    poly->b.next = buckets[bckt_idx];
+    poly->b.next = BUCKET_FIRST(bckt_idx);
     poly->b.kind = QK_JontyISOSprite;
-    buckets[bckt_idx] = (struct BasicQ *)poly;
+    BUCKET_SET(bckt_idx, (struct BasicQ *)poly);
     poly->thing = thing;
     if (pixel_size > 0)
     {
@@ -7223,9 +7363,9 @@ static void create_status_box_element(struct Thing *thing, long a2, long a3, lon
     }
     poly = (struct BucketKindCreatureStatus *)getpoly;
     getpoly += sizeof(struct BucketKindCreatureStatus);
-    poly->b.next = buckets[bckt_idx];
+    poly->b.next = BUCKET_FIRST(bckt_idx);
     poly->b.kind = QK_CreatureStatus;
-    buckets[bckt_idx] = (struct BasicQ *)poly;
+    BUCKET_SET(bckt_idx, (struct BasicQ *)poly);
     poly->thing = thing;
     if (pixel_size > 0)
     {
@@ -7245,9 +7385,9 @@ static void add_textruredquad_to_polypool(long x, long y, long texture_idx, long
     }
     poly = (struct BucketKindTexturedQuad *)getpoly;
     getpoly += sizeof(struct BucketKindTexturedQuad);
-    poly->b.next = buckets[bckt_idx];
+    poly->b.next = BUCKET_FIRST(bckt_idx);
     poly->b.kind = QK_TextureQuad;
-    buckets[bckt_idx] = (struct BasicQ *)poly;
+    BUCKET_SET(bckt_idx, (struct BasicQ *)poly);
 
     poly->texture_idx = texture_idx;
     poly->texture_x = x;
@@ -7272,9 +7412,9 @@ static void add_lgttextrdquad_to_polypool(long x, long y, long texture_idx, long
     }
     poly = (struct BucketKindTexturedQuad *)getpoly;
     getpoly += sizeof(struct BucketKindTexturedQuad);
-    poly->b.next = buckets[bckt_idx];
+    poly->b.next = BUCKET_FIRST(bckt_idx);
     poly->b.kind = QK_TextureQuad;
-    buckets[bckt_idx] = (struct BasicQ *)poly;
+    BUCKET_SET(bckt_idx, (struct BasicQ *)poly);
 
     poly->texture_idx = texture_idx;
     poly->texture_x = x;
@@ -7299,9 +7439,9 @@ static void add_number_to_polypool(long x, long y, long number, long bckt_idx)
     }
     poly = (struct BucketKindFloatingGoldText *)getpoly;
     getpoly += sizeof(struct BucketKindFloatingGoldText);
-    poly->b.next = buckets[bckt_idx];
+    poly->b.next = BUCKET_FIRST(bckt_idx);
     poly->b.kind = QK_FloatingGoldText;
-    buckets[bckt_idx] = (struct BasicQ *)poly;
+    BUCKET_SET(bckt_idx, (struct BasicQ *)poly);
     if (pixel_size > 0)
     {
       poly->x = x / pixel_size;
@@ -7320,9 +7460,9 @@ static void add_room_flag_pole_to_polypool(long x, long y, long room_idx, long b
     }
     poly = (struct BucketKindRoomFlag *)getpoly;
     getpoly += sizeof(struct BucketKindRoomFlag);
-    poly->b.next = buckets[bckt_idx];
+    poly->b.next = BUCKET_FIRST(bckt_idx);
     poly->b.kind = QK_RoomFlagBottomPole;
-    buckets[bckt_idx] = (struct BasicQ *)poly;
+    BUCKET_SET(bckt_idx, (struct BasicQ *)poly);
     if (pixel_size > 0)
     {
       poly->x = x / pixel_size;
@@ -7341,9 +7481,9 @@ static void add_room_flag_top_to_polypool(long x, long y, long room_idx, long bc
     }
     poly = (struct BucketKindRoomFlag *)getpoly;
     getpoly += sizeof(struct BucketKindRoomFlag);
-    poly->b.next = buckets[bckt_idx];
+    poly->b.next = BUCKET_FIRST(bckt_idx);
     poly->b.kind = QK_RoomFlagStatusBox;
-    buckets[bckt_idx] = (struct BasicQ *)poly;
+    BUCKET_SET(bckt_idx, (struct BasicQ *)poly);
     if (pixel_size > 0)
     {
       poly->x = x / pixel_size;
@@ -8534,7 +8674,7 @@ void create_frontview_map_volume_box(struct Camera *cam, unsigned char stl_width
     create_line_element(coord_x,             coord_y + breadth,            coord_x,             coord_y + box_height + depth, coord_z - box_height + stl_width, line_color);
     create_line_element(coord_x + box_width, coord_y + breadth,            coord_x + box_width, coord_y + box_height + depth, coord_z - box_height + stl_width, line_color);
 }
-void create_fancy_frontview_map_volume_box(struct RoomSpace roomspace, struct Camera *cam, unsigned char stl_width, long color, TbBool show_outer_box)
+KFX_IN_FLASH void create_fancy_frontview_map_volume_box(struct RoomSpace roomspace, struct Camera *cam, unsigned char stl_width, long color, TbBool show_outer_box)
 {
     long line_color = color;
     if (show_outer_box)
@@ -9060,7 +9200,7 @@ static void draw_frontview_things_on_element(struct Map *mapblk, struct Camera *
     }
 }
 
-void draw_frontview_engine(struct Camera *cam)
+KFX_IN_FLASH void draw_frontview_engine(struct Camera *cam)
 {
     long zoom_mem;
     struct PlayerInfo *player;

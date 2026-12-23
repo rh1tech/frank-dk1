@@ -283,6 +283,13 @@ int rename(const char *from, const char *to) { return _rename(from, to); }
 int mkdir(const char *path, mode_t mode)
 {
     (void)mode;
+    /* these exist; FatFs says "invalid name", and the engine, which makes each
+     * folder of "./save/fx1g0000.sav" from the first, then gave up: no game
+     * was saved, nor its settings */
+    if (!*path || !strcmp(path, ".") || !strcmp(path, "..")) {
+        errno = EEXIST;
+        return -1;
+    }
     FRESULT fr = f_mkdir(path);
     return fr == FR_OK ? 0 : fail(fr);
 }

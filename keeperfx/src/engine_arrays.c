@@ -1,3 +1,4 @@
+// Modified for frank-dk1 (RP2350 port), 2026. Changes are marked "frank-dk1:".
 /******************************************************************************/
 // Free implementation of Bullfrog's Dungeon Keeper strategy game.
 /******************************************************************************/
@@ -36,12 +37,12 @@ extern "C" {
 short fp_to_td_animation[FP_TD_ANIMATION_COUNT];
 short td_to_fp_animation[FP_TD_ANIMATION_COUNT];
 unsigned short floor_to_ceiling_map[TEXTURE_BLOCKS_COUNT];
-struct WibbleTable blank_wibble_table[128];
+struct WibbleTable blank_wibble_table[128] KFX_IN_SRAM("blank_wibble_table"); // frank-dk1
 
-int32_t randomisors[512];
-struct WibbleTable wibble_table[128];
-long floor_height_table[256];
-long lintel_top_height[256];
+int32_t randomisors[512] KFX_IN_SRAM("randomisors"); // frank-dk1
+struct WibbleTable wibble_table[128] KFX_IN_SRAM("wibble_table"); // frank-dk1
+long floor_height_table[256] KFX_IN_SRAM("floor_height_table"); // frank-dk1
+long lintel_top_height[256] KFX_IN_SRAM("lintel_top_height"); // frank-dk1
 long lintel_bottom_height[256];
 /******************************************************************************/
 #ifdef __cplusplus

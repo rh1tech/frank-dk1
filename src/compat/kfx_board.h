@@ -8,6 +8,11 @@
 #ifndef FRANK_DK1_KFX_BOARD_H
 #define FRANK_DK1_KFX_BOARD_H
 #include <strings.h>
+/* a function of a source in SRAM (CMakeLists.txt, KFX_SRAM_CODE) that is
+ * seldom used: left in the flash */
+#define KFX_IN_FLASH __attribute__((noinline, section(".flashdata.kfx_text")))
+/* data the engine reads all the time: in SRAM (its .bss is in the PSRAM) */
+#define KFX_IN_SRAM(name) __attribute__((section(".sram_bss." name)))
 #ifndef stricmp
 #define stricmp strcasecmp
 #endif

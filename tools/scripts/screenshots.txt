@@ -1,13 +1,11 @@
-# the README's screenshots (tools/play.sh): menus, settings, campaign map, loading, level
+# the README's screenshots (tools/play.sh): menus, campaign map, loading, level, the firmware's menu, first person
 0 echo boot; the intro skipped with a key
-+15000 key space
++3000 k a
++12000 key space
 +3000 key space
 +3000 key space
 +2000 waitfor 120 menus level 0 turn 0 view 0 frontend 1
 +3000 snap main_menu
-+500 settings
-+2000 snap settings_menu
-+500 settings
 +2000 mouse 320 115
 +500 click l 320 115
 +7000 snap campaign_map
@@ -16,7 +14,14 @@
 +9000 snap loading
 +3000 waitfor 90 game level 1 turn [1-9]
 +4000 snap level
-+500 settings
-+2000 snap settings_level
-+500 settings
++500 k home
++2000 snap paused
++500 k down a
++1500 k down down down a
++1500 snap settings
++500 k b b
++1500 k b
++1500 possess
++3500 snap first_person
++500 possess
 +1000 quit

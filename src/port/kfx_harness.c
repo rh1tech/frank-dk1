@@ -24,6 +24,11 @@
 #include "player_data.h"
 #include "kjm_input.h"
 #include "config_campaigns.h"
+#include "console_cmd.h"
+#include "player_instances.h"
+#include "dungeon_data.h"
+#include "thing_data.h"
+#include "thing_list.h"
 #include <SDL2/SDL.h>
 #include "frank/platform.h"
 #include "pico/stdlib.h"
@@ -152,12 +157,20 @@ static void cmd_wheel(const char *args)
 static void cmd_perf(const char *args)
 {
     (void)args;
+    extern uint32_t kfx_dom_live;
+    if (kfx_dom_live)
+        printf("PERF the config reader still holds %lu blocks in poly_pool\n", (unsigned long)kfx_dom_live);
     static uint32_t last_us, last_frames, last_turn;
     uint32_t now = time_us_32(), frames = kfx_render_frame, turn = (uint32_t)game.play_gameturn;
     if (last_us) {
         float s = (now - last_us) / 1e6f;
         printf("PERF fps %.1f tps %.1f over %.1f s (turn %lu)\n", (frames - last_frames) / s,
                (turn - last_turn) / s, s, (unsigned long)turn);
+        extern uint32_t kgp_hits, kgp_misses, kgp_direct, kgp_flushes, kgp_tris;
+        float n = (float)(frames - last_frames) + 0.001f;
+        printf("PERF a frame: %.0f triangles, %.0f flushes, tiles %.0f kept %.0f copied %.0f from flash\n",
+               kgp_tris / n, kgp_flushes / n, kgp_hits / n, kgp_misses / n, kgp_direct / n);
+        kgp_hits = kgp_misses = kgp_direct = kgp_flushes = kgp_tris = 0;
     } else {
         printf("PERF started\n");
     }
@@ -194,8 +207,39 @@ static void cmd_credits(const char *args)
                campaign.credits[i].kind == CIK_DirectText ? campaign.credits[i].str : "");
 }
 
+/* "cheat LINE": one of the engine's own console commands ("power.give all",
+ * "creature.create DRAGON 5 3"), its cheat mode on */
+static void cmd_cheat(const char *args)
+{
+    char line[96];
+    snprintf(line, sizeof(line), "%s", args ? args : "");
+    game.easter_eggs_enabled = true;
+    printf("cheat: %s\n", cmd_exec(my_player_number, line) ? "done" : "refused");
+}
+
+/* "possess": into the first imp of the player's, as with the spell; again: out */
+static void cmd_possess(const char *args)
+{
+    (void)args;
+    struct PlayerInfo *player = get_my_player();
+    struct Thing *imp = thing_get(get_players_num_dungeon(my_player_number)->digger_list_start);
+    if (player->view_type == PVT_CreatureContrl) {
+        set_player_instance(player, PI_DirctCtLeave, 0);
+        return;
+    }
+    if (thing_is_invalid(imp)) {
+        printf("possess: no imp\n");
+        return;
+    }
+    player->influenced_thing_idx = imp->index;
+    player->influenced_thing_creation = imp->creation_turn;
+    set_player_instance(player, PI_DirctCtrl, 0);
+}
+
 void kfx_harness_init(void)
 {
+    frank_console_add("possess", cmd_possess, "into the first imp, as with the spell; again: out of it");
+    frank_console_add("cheat", cmd_cheat, "LINE: a command of the engine's own console, its cheats on");
     frank_console_add("credits", cmd_credits, "the campaign's credits as loaded");
     frank_console_add("key", cmd_key, "NAME [MS]: a key pressed (harness)");
     frank_console_add("keydown", cmd_keydown, "NAME: a key held (harness)");

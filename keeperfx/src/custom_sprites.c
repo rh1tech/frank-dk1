@@ -117,12 +117,14 @@ enum CustomLoadFlags {
 };
 
 #ifdef FRANK_DK1
-// frank-dk1: a 256x256 sprite, the AI's map scans (85x85): no packed sprites to read
-static unsigned char big_scratch_data[256*1024];
+// frank-dk1: a 256x256 sprite, the AI's map scans (85x85): no packed sprites
+// to read; 256 KB in the block shared with the menus (src/port/kfx_pool.h)
+#include "kfx_pool.h"
+unsigned char *big_scratch = kfx_pool + KFX_POOL_POLY;
 #else
 static unsigned char big_scratch_data[1024*1024*16] = {0};
-#endif
 unsigned char *big_scratch = big_scratch_data;
+#endif
 
 static void compress_raw(struct TbHugeSprite *sprite, unsigned char *src_buf, int x, int y, int w, int h);
 

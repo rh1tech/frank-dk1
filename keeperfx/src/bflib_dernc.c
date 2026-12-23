@@ -503,6 +503,10 @@ long UnpackM1(void * buffer, ulong bufsize)
 
 long LbFileLoadAt(const char *fname, void *buffer)
 {
+#ifdef FRANK_DK1
+  extern unsigned long conf_files_loaded; // config.c: its index of a file's blocks is of another text now
+  conf_files_loaded++;
+#endif
   long filelength = LbFileLengthRnc(fname);
   TbFileHandle handle = NULL;
   if (filelength!=-1)

@@ -18,11 +18,14 @@
 #include "frank/input.h"
 #include "frank/platform.h"
 #include "frank/storage.h"
+#include "frank/video.h"
 #include "kfx_flash.h"
 #include "kfx_sound.h"
 #include "kfx_sprcache.h"
+#include "kfx_gpoly.h"
 #include "kfx_video.h"
-#include "kfx_shell.h"
+#include "kfx_cfg.h"
+#include "kfx_ui.h"
 #include "diskio.h"
 #include "hardware/clocks.h"
 #include "hardware/sync.h"
@@ -42,8 +45,6 @@ void kfx_music_test(int track);
 void SetSoundMasterVolume(long volume);
 void kfx_harness_init(void);
 void kfx_put_init(void);
-void kfx_settings_load(void);
-void kfx_settings_console(void);
 void kfx_watch(uint32_t addr);
 void *kfx_render_sprite_debug_fn_addr(void); /* engine_render.c: overwritten in a level (kfx_watch) */
 
@@ -54,7 +55,8 @@ static void __not_in_flash_func(core1_main)(void)
     while (1) {
         kfx_audio_poll();
         kv_poll();
-        __wfi();
+        if (!kfx_gpoly_core1()) /* the view's triangles (kfx_gpoly.c) */
+            __wfe();
     }
 }
 
@@ -180,7 +182,7 @@ static void cmd_flash(const char *args)
     kfx_flash_report();
 }
 
-/* ---- what the welcome screen checks before the game starts ---- */
+/* ---- what is looked at before the game starts ---- */
 static bool have_file(const char *path)
 {
     FILINFO fi;
@@ -195,7 +197,7 @@ static bool sd_ok(void)
     return frank_sd_mount() == FR_OK;
 }
 
-static bool have_folder(void) { return chdir(DK_DIR) == 0; }
+static bool have_folder(void) { return sd_ok() && chdir(DK_DIR) == 0; }
 
 /* the original game's files and KeeperFX's own, one of each kind */
 static const char *const need[][2] = {
@@ -210,6 +212,8 @@ static char missing_hint[200];
 
 static bool have_data(void)
 {
+    if (!have_folder())
+        return false;
     for (unsigned i = 0; i < sizeof(need) / sizeof(need[0]); i++)
         if (!have_file(need[i][0])) {
             snprintf(missing_hint, sizeof(missing_hint), "/keeper/%s is missing: %s.", need[i][0], need[i][1]);
@@ -218,23 +222,21 @@ static bool have_data(void)
     return true;
 }
 
-/* READY, or its error screen until the card is put right (checked each second) */
-static void wait_until(bool (*ready)(void), const char *title, const char *hint)
+/* the engine's last "Error:" line (bflib_basics.c, marked frank-dk1) */
+char kfx_last_error[160];
+
+/* a page that says so, until the card is put right; then the board starts anew */
+static void check_card(bool card)
 {
-    if (ready())
-        return;
-    kfx_shell_error(title, hint);
-    for (;;) {
-        uint32_t until = time_us_32() + 1000000;
-        while ((int32_t)(time_us_32() - until) < 0)
-            (void)kfx_shell_any_key();
-        if (sd_ok() && have_folder() && ready())
-            break;
-        if (ready == have_data)
-            kfx_shell_error(title, hint); /* which file, again */
-    }
-    kfx_shell_welcome();
-    kfx_shell_highlight("Found, going on.");
+    if (!card)
+        kfx_ui_error("No SD card", "Insert a microSD card with Dungeon Keeper in its /keeper folder.", NULL,
+                     "The board starts again when a card is in", sd_ok);
+    if (!have_folder())
+        kfx_ui_error("No game folder",
+                     "The card has no /keeper folder. Put a KeeperFX 1.4.0 installation there, with your Dungeon Keeper "
+                     "CD's files beside it (DATA, LDATA, LEVELS, SOUND).", NULL, "The board starts again when the card is ready", have_folder);
+    if (!have_data())
+        kfx_ui_error("Game files missing", missing_hint, NULL, "The board starts again when the card is ready", have_data);
 }
 
 int main(void)
@@ -251,6 +253,15 @@ int main(void)
         __asm volatile("msr msplim, %0" : : "r"(limit));
     }
     frank_init(FW_NAME, FW_VERSION);
+    /* the card first: the settings change the clocks, which has to happen
+     * before the picture and the sound start */
+    bool card = sd_ok();
+    kfx_cfg_load(card);
+    kfx_cfg_clocks();
+    if (card) {
+        f_unmount(""); /* the card's own clock moved */
+        card = sd_ok();
+    }
     kfx_unaligned_init(); /* the engine's packed structs (kfx_unaligned.c) */
     kfx_watch((uint32_t)(uintptr_t)kfx_render_sprite_debug_fn_addr());
     frank_console_add("args", cmd_args, "LINE: KeeperFX's command line from the next boot (\"-level 1\"); none: cleared");
@@ -258,7 +269,6 @@ int main(void)
     frank_console_add("profpairs", cmd_profpairs, "[0] the next prof samples PC and LR (the caller of a leaf)");
     kfx_harness_init();
     kfx_put_init();
-    kfx_settings_console();
 #if FRANK_USB_HOST
     frank_console_add("usbmouse", cmd_usbmouse, "the USB mice's reports so far");
 #endif
@@ -270,86 +280,26 @@ int main(void)
     frank_console_add("stat", cmd_stat, "frames shown and the heaps");
     frank_console_add("flash", cmd_flash, "the game files mirrored in the flash; 'flash wipe' forgets them");
 
+    frank_video_set_dvi(kfx_cfg.audio != CFG_AUDIO_HDMI);
     kv_init();
     frank_launch_core1(core1_main);
-
-    kfx_shell_welcome();
-    kfx_shell_printf("Dungeon Keeper on the FRANK %s: KeeperFX 1.4.0, the 640x480 menus, the game at 320x200.", DK_BOARD);
     frank_input_init();
-    kfx_shell_printf("RP2350 at %lu MHz, %u KB of PSRAM.", (unsigned long)(clock_get_hz(clk_sys) / 1000000),
-                     (unsigned)(frank_psram_size() >> 10));
-    frank_watchdog_start(8000); /* level loads read for seconds; _read feeds it */
-    wait_until(sd_ok, "NO SD CARD", "Insert a microSD card with Dungeon Keeper in /keeper.");
-    kfx_shell_printf("microSD card: %s.", frank_sd_driver());
-    wait_until(have_folder, "NO GAME FOLDER",
-               "The card has no /keeper folder. Put a KeeperFX 1.4.0 installation there, with your Dungeon "
-               "Keeper CD's files beside it (DATA, LDATA, LEVELS, SOUND).");
-    wait_until(have_data, "NO GAME DATA", missing_hint);
-    kfx_shell_printf("Game files in %s.", DK_DIR);
-    kfx_settings_load(); /* frank.cfg: the mouse (kfx_settings.c, F12) */
-    if (!have_file("sound/sound.fdk"))
-        kfx_shell_warn("No sound: run tools/convert_sound.py on the card's /keeper once.");
-    else
-        kfx_shell_printf("Sound banks converted.");
+    kfx_ui_init();
+    check_card(card);
+    printf("RP2350 at %lu MHz, %u KB of PSRAM, microSD by %s, the game in %s\n", (unsigned long)(clock_get_hz(clk_sys) / 1000000),
+           (unsigned)(frank_psram_size() >> 10), frank_sd_driver(), DK_DIR);
+    const char *notice = NULL;
     if (!have_file("music/keeper02.fdm"))
-        kfx_shell_warn("No music: tools/extract_music.py makes it from your CD image.");
-    else
-        kfx_shell_printf("The CD's music found.");
-    frank_boot_ok();
-
-#ifdef DK_VIDEO_TEST
-    /* the picture alone: bars at 320x200, then at 640x480 from PSRAM */
-    {
-        static uint8_t test[320 * 200] __attribute__((aligned(4)));
-        uint8_t pal[256 * 3];
-        for (int i = 0; i < 256; i++) {
-            pal[3 * i] = (uint8_t)((i & 0xE0));
-            pal[3 * i + 1] = (uint8_t)((i & 0x1C) << 3);
-            pal[3 * i + 2] = (uint8_t)((i & 0x03) << 6);
-        }
-        for (int y = 0; y < 200; y++)
-            for (int x = 0; x < 320; x++)
-                test[y * 320 + x] = (uint8_t)(x * 8 / 320 * 32 + y / 25);
-        kv_set_palette(pal, 3);
-        kv_set_source(test, 320, 200);
-        printf("video test: 320x200 bars\n");
-        for (int t = 0; t < 400; t++) {
-            frank_watchdog_feed();
-            frank_console_poll(NULL, NULL);
-            sleep_ms(50);
-        }
-        /* 640 wide from SRAM (the test frame as 640x100) */
-        kv_set_source(test, 640, 100);
-        printf("video test: 640x100 from SRAM\n");
-        for (int t = 0; t < 400; t++) {
-            frank_watchdog_feed();
-            frank_console_poll(NULL, NULL);
-            sleep_ms(50);
-        }
-        uint8_t *big = frank_psram_malloc(640 * 480);
-        if (big) {
-            for (int y = 0; y < 480; y++)
-                for (int x = 0; x < 640; x++)
-                    big[y * 640 + x] = (uint8_t)(x * 8 / 640 * 32 + y / 60);
-            kv_set_source(big, 640, 480);
-            printf("video test: 640x480 bars from PSRAM\n");
-            for (int t = 0; t < 600; t++) {
-                frank_watchdog_feed();
-                frank_console_poll(NULL, NULL);
-                sleep_ms(50);
-            }
-        }
-    }
-#endif
+        notice = "No music: tools/extract_music.py makes it from your CD image";
+    if (!have_file("sound/sound.fdk"))
+        notice = "No sound: run tools/convert_sound.py on the card's /keeper once";
+    if (kfx_clocks_reverted)
+        notice = "The chosen clocks did not work: the safe ones are back";
+    kfx_cfg_open_audio();
 
     static char *argv[16];
     int argc = read_args(argv, 16);
-    if (argc > 1)
-        kfx_shell_printf("Options (args.txt):%s", args_line);
-    kfx_shell_highlight("Starting Dungeon Keeper...");
-    while (kfx_shell_shown_ms() < 2500) /* the welcome stays a moment */
-        (void)kfx_shell_any_key();
-    kfx_shell_handover();
+    kfx_ui_start(notice);
     int rc = kfxmain(argc, argv);
     printf("kfxmain returned %d\n", rc);
     kfx_heapwatch_report();
@@ -357,9 +307,6 @@ int main(void)
     /* the game is over: quit from its menu, or it gave up */
     if (rc == 0 && !kfx_last_error[0])
         frank_reboot(false);
-    kfx_shell_error("THE GAME STOPPED", kfx_last_error[0] ? kfx_last_error : "It returned without saying why.");
-    kfx_shell_printf("Press a key to restart.");
-    while (!kfx_shell_any_key())
-        tight_loop_contents();
-    frank_reboot(false);
+    kfx_ui_error("The game stopped", kfx_last_error[0] ? kfx_last_error : "It returned without saying why.", NULL,
+                 "A key starts the board again", NULL);
 }

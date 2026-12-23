@@ -1,3 +1,4 @@
+// Modified for frank-dk1 (RP2350 port), 2026. Changes are marked "frank-dk1:".
 /******************************************************************************/
 // Bullfrog Engine Emulation Library - for use to remake classic games like
 // Syndicate Wars, Magic Carpet or Dungeon Keeper.
@@ -4452,6 +4453,10 @@ void trig_render_md26(struct TrigLocalRend *tlr)
  */
 void trig(struct PolyPoint *point_a, struct PolyPoint *point_b, struct PolyPoint *point_c)
 {
+#ifdef FRANK_DK1 // frank-dk1: after draw_gpoly's, still in the queue
+    void kfx_gpoly_flush(void);
+    kfx_gpoly_flush();
+#endif
     struct PolyPoint *opt_a;
     struct PolyPoint *opt_b;
     struct PolyPoint *opt_c;

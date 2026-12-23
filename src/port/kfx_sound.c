@@ -473,24 +473,18 @@ void kfx_audio_hold(bool on)
         tight_loop_contents();
 }
 
-/* ---- the output: HDMI or the board's I2S DAC (kfx_settings.c) ---- */
-static bool out_i2s;
+/* ---- the output (kfx_cfg.c) ---- */
+static int out_now = FRANK_AUDIO_AUTO;
 
-bool kfx_audio_has_i2s(void) { return frank_audio_available(FRANK_AUDIO_I2S); }
-bool kfx_audio_output_i2s(void) { return out_i2s; }
-
-/* before the sound starts: the output it starts on; after: switched now */
-void kfx_audio_set_output(bool i2s)
+void kfx_audio_set_output(int out)
 {
-    if (i2s && !kfx_audio_has_i2s())
-        i2s = false;
-    if (i2s == out_i2s)
+    if (out == out_now)
         return;
-    out_i2s = i2s;
+    out_now = out;
     if (!installed)
         return;
     kfx_audio_hold(true); /* the mixer off frank_audio's ring meanwhile */
-    if (frank_audio_switch(i2s ? FRANK_AUDIO_I2S : FRANK_AUDIO_HDMI, OUT_RATE) < 0)
+    if (frank_audio_switch((frank_audio_out_t)out, OUT_RATE) < 0 && frank_audio_switch(FRANK_AUDIO_AUTO, OUT_RATE) < 0)
         frank_audio_switch(FRANK_AUDIO_HDMI, OUT_RATE);
     kfx_audio_hold(false);
     printf("sound: on %s\n", frank_audio_name());
@@ -504,7 +498,7 @@ TbBool InitAudio(const struct SoundSettings *settings)
         return false;
     if (installed)
         return true;
-    if (frank_audio_init(out_i2s ? FRANK_AUDIO_I2S : FRANK_AUDIO_HDMI, OUT_RATE) < 0 &&
+    if (frank_audio_init((frank_audio_out_t)out_now, OUT_RATE) < 0 &&
         frank_audio_init(FRANK_AUDIO_HDMI, OUT_RATE) < 0) {
         WARNLOG("No sound output on this board");
         SoundDisabled = true;

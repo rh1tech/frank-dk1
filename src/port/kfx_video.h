@@ -40,6 +40,13 @@ void kv_set_source_split(const uint8_t *even, const uint8_t *odd, int h);
 /* 256 RGB entries (8 bits each, stride bytes apart), from the next frame */
 void kv_set_palette(const uint8_t *rgb, int stride);
 
+/* The second line of each doubled row darker, 0 (as the first) .. 10: at once */
+void kv_set_scanlines(int level);
+
+/* Between rows written to the PSRAM: waits, at most a line's time, until
+ * core 1 has the split frame's next odd rows */
+void kv_pace(void);
+
 /* The picture off the PSRAM while the flash is written (they share the QSPI
  * bus): a frame there shows black meanwhile. Waits for core 1 to take it. */
 void kv_hold_psram(bool hold);
@@ -50,6 +57,7 @@ void kv_hold_psram(bool hold);
  * meanwhile: it needs neither the PSRAM nor the flash (the progress screen
  * while the flash is written). */
 void kv_show_overlay(const uint8_t *frame, const uint8_t *rgb, int stride);
+bool kv_overlay_shown(void); /* or still to go at the next frame */
 
 /* a PSRAM address's alias that bypasses the XIP cache */
 uint8_t *kv_uncached(uint8_t *psram);

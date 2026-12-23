@@ -76,6 +76,8 @@ static long anim_counter;
 static void setup_texture_block_ptrs(const unsigned char *a, const unsigned char *b)
 {
     unsigned char **dst = block_ptrs;
+    void kfx_gpoly_cache_forget(void);
+    kfx_gpoly_cache_forget(); // the copies in SRAM of another level's tiles
     for (int i = 0; i < (TEXTURE_VARIATIONS_COUNT * TEXTURE_BLOCKS_COUNT); i++)
         block_ptrs[i] = blank_block;
     for (int set = 0; set < 2; set++)
