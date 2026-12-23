@@ -1,0 +1,82 @@
+{
+  "$schema": "https://raw.githubusercontent.com/rh1tech/frank-firmware/main/schema/firmware.schema.json",
+  "schema": 1,
+  "slug": "frank-dk1",
+  "name": "frank-dk1",
+  "category": "game",
+  "authors": [
+    "Mikhail Matveev",
+    "KeeperFX"
+  ],
+  "psram": "required",
+  "audio": [
+    "I2S"
+  ],
+  "text": {
+    "en": {
+      "excerpt": "Dungeon Keeper. Bullfrog's 1997 dungeon game.",
+      "summary": "Dungeon Keeper. Bullfrog's 1997 dungeon game. You need the original game files. Based on KeeperFX.",
+      "highlights": [
+        "KeeperFX 1.4.0 with your own game data.",
+        "Menus at 640×480, the game at 320×200 on HDMI.",
+        "USB keyboard and mouse."
+      ]
+    },
+    "ru": {
+      "excerpt": "Dungeon Keeper. Игра Bullfrog 1997 года, где подземельем управляете вы.",
+      "summary": "Dungeon Keeper. Игра Bullfrog 1997 года, где подземельем управляете вы. Нужны файлы оригинальной игры. В основе KeeperFX.",
+      "highlights": [
+        "KeeperFX 1.4.0 с вашими данными игры.",
+        "Меню в 640×480, игра в 320×200 по HDMI.",
+        "USB-клавиатура и мышь."
+      ]
+    },
+    "uk": {
+      "excerpt": "Dungeon Keeper. Гра Bullfrog 1997 року, у якій підземеллям керуєте ви.",
+      "summary": "Dungeon Keeper. Гра Bullfrog 1997 року, у якій підземеллям керуєте ви. Потрібні файли оригінальної гри. В основі KeeperFX.",
+      "highlights": [
+        "KeeperFX 1.4.0 з вашими даними гри.",
+        "Меню в 640×480, гра в 320×200 через HDMI.",
+        "USB-клавіатура і миша."
+      ]
+    },
+    "be": {
+      "excerpt": "Dungeon Keeper. Гульня Bullfrog 1997 года, дзе падзямеллем кіруеце вы.",
+      "summary": "Dungeon Keeper. Гульня Bullfrog 1997 года, дзе падзямеллем кіруеце вы. Патрэбны файлы арыгінальнай гульні. У аснове KeeperFX.",
+      "highlights": [
+        "KeeperFX 1.4.0 з вашымі данымі гульні.",
+        "Меню ў 640×480, гульня ў 320×200 праз HDMI.",
+        "USB-клавіятура і мыш."
+      ]
+    },
+    "de": {
+      "excerpt": "Dungeon Keeper. Bullfrogs Kerkerspiel von 1997.",
+      "summary": "Dungeon Keeper. Bullfrogs Kerkerspiel von 1997. Du brauchst die originalen Spieldateien. Basiert auf KeeperFX.",
+      "highlights": [
+        "KeeperFX 1.4.0 mit Ihren eigenen Spieldaten.",
+        "Menüs in 640×480, das Spiel in 320×200 über HDMI.",
+        "USB-Tastatur und -Maus."
+      ]
+    }
+  },
+  "screenshots": [
+    "screens/screen1.png",
+    "screens/screen2.png",
+    "screens/screen3.png"
+  ],
+  "entries": [
+    {
+      "id": "dk1",
+      "title": "Dungeon Keeper",
+      "description": "The 1997 dungeon game on KeeperFX. Needs a KeeperFX installation with your CD's files in /keeper.",
+      "controls": "USB or PS/2 keyboard and mouse. F12: settings.",
+      "cover": "cover.png",
+      "coverCredit": {
+        "source": "`frank-dk1/screenshots/level.png`",
+        "author": "Mikhail Matveev",
+        "licence": "the picture in it: the game's or system's owners, used for identification",
+        "notes": "the firmware's own screen; screenshot mode"
+      }
+    }
+  ]
+}
