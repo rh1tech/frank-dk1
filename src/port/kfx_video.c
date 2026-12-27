@@ -6,6 +6,10 @@
  * its odd rows read ahead by core 1's main loop (kv_poll), past the XIP
  * cache: such a frame is written through the uncached alias (kv_uncached).
  *
+ * The Waveshare PiZero (Z0), whose HDMI pins the HSTX does not reach: the PIO
+ * driver (hdmi_pio.c) in its 640x480 mode takes the rows as palette indices
+ * and turns them into TMDS symbols itself (on_row); no scan lines there.
+ *
  * Copyright (c) 2026 Mikhail Matveev <xtreme@rh1.tech>
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
@@ -15,11 +19,18 @@
 #include "hardware/sync.h"
 #include <stdio.h>
 #include "pico/stdlib.h"
-#include "psx_video.h"
 #include "frank/video.h"
+#if KV_PIO
+#include "hdmi_pio.h"
+#else
+#include "psx_video.h"
+#endif
 
 #define NSLOT 4 /* line buffers: the DMA reads one up to two lines after the callback */
 
+#if KV_PIO
+static uint8_t src_rgb[256][3] __attribute__((section(".psram_bss.kv"))); /* the source's palette, while the overlay's is shown */
+#else
 static uint16_t pal[2][256] __attribute__((aligned(4)));
 static uint16_t pal_dim[256] __attribute__((aligned(4))); /* the scan lines' */
 static volatile int scan_level;
@@ -28,6 +39,7 @@ static uint32_t black_line[KV_OUT_W / 2];
 
 static volatile int pal_front;
 static volatile int pal_pending = -1;
+#endif
 static volatile uint32_t frames;
 
 /* the source: latched at vsync, so a frame is all of one source */
@@ -47,7 +59,9 @@ static volatile uint32_t hold_req, hold_ack;
  * the flash is written, when the PSRAM cannot be read. */
 static const uint8_t *volatile overlay;
 static volatile bool overlay_off; /* off from the next frame */
+#if !KV_PIO
 static uint16_t pal_ovr[256] __attribute__((aligned(4)));
+#endif
 
 /* The odd rows of a split frame (kv_set_source_split), in PSRAM: core 1
  * reads them into a ring of rows ahead of the beam, outside the IRQ
@@ -111,6 +125,7 @@ void __not_in_flash_func(kv_poll)(void)
     }
 }
 
+#if !KV_PIO
 static inline void __not_in_flash_func(to_rgb)(uint32_t *dst, const uint32_t *src, int n4, const uint16_t *p)
 {
     for (int i = 0; i < n4; i++) {
@@ -119,13 +134,16 @@ static inline void __not_in_flash_func(to_rgb)(uint32_t *dst, const uint32_t *sr
         dst[2 * i + 1] = p[(v >> 16) & 0xff] | (uint32_t)p[v >> 24] << 16;
     }
 }
+#endif
 
 static void __not_in_flash_func(on_vsync)(void)
 {
+#if !KV_PIO
     if (pal_pending >= 0) {
         pal_front = pal_pending;
         pal_pending = -1;
     }
+#endif
     if (overlay_off) {
         overlay = NULL;
         overlay_off = false;
@@ -146,6 +164,77 @@ static void __not_in_flash_func(on_vsync)(void)
     frames++;
 }
 
+#if KV_PIO
+/* a 320-wide row, each pixel twice (the driver has read it by the return:
+ * one buffer is enough, and the row's second line finds it made) */
+static const uint8_t *__not_in_flash_func(twice)(const uint8_t *row, bool again)
+{
+    static uint32_t wide[KV_OUT_W / 4];
+    const uint32_t *s = (const uint32_t *)row;
+    if (!again)
+        for (int i = 0; i < 320 / 4; i++) {
+            const uint32_t v = s[i];
+            wide[2 * i] = (v & 0xff) * 0x101u | (v >> 8 & 0xff) * 0x1010000u;
+            wide[2 * i + 1] = (v >> 16 & 0xff) * 0x101u | (v >> 24) * 0x1010000u;
+        }
+    return (const uint8_t *)wide;
+}
+
+/* the same choices as on_line's (the HSTX) below; NULL: black */
+static const uint8_t *__not_in_flash_func(on_row)(uint32_t out_line)
+{
+    const source_t *s = &src_cur;
+    const uint32_t hold = hold_req;
+    hold_ack = hold;
+    const uint8_t *ovr = overlay;
+    if (ovr)
+        return twice(ovr + (out_line >> 1) * 320, out_line & 1);
+    const uint32_t row = out_line - (uint32_t)s->top;
+    if (hold && s->odd && s->w == KV_OUT_W && row < (uint32_t)s->h)
+        return s->frame + (row >> 1) * KV_OUT_W; /* the PSRAM unreadable: the even rows on both lines */
+    if (!s->frame || (hold && in_psram(s->frame)))
+        return NULL;
+    if (s->w != KV_OUT_W || s->dbl) {
+        if (row >= (uint32_t)s->h * 2)
+            return NULL;
+        return s->dbl ? s->frame + (row >> 1) * KV_OUT_W : twice(s->frame + (row >> 1) * 320, row & 1);
+    }
+    if (row >= (uint32_t)s->h)
+        return NULL;
+    if (!s->odd)
+        return s->frame + row * KV_OUT_W;
+    const uint32_t prow = row >> 1;
+    const uint8_t *src = s->frame + prow * KV_OUT_W; /* the even row */
+    if (row & 1) {
+        if (oready_gen == ogen && prow < oready)
+            src = (const uint8_t *)oring[prow % ORING];
+        else {
+            stream_late++; /* not read yet: the even row above again */
+            stream_missing += KV_OUT_W / 4;
+        }
+        /* The driver reads the row after this returns, so its place in the
+         * ring is given back a row late: at the next odd one (the last: at
+         * the blank, on_row_vsync) */
+        oshown = prow;
+    }
+    return src;
+}
+static void __not_in_flash_func(on_row_vsync)(void)
+{
+    if (src_cur.odd) {
+        oshown = 0; /* the next frame's rows from now on */
+        ogen = ogen + 1;
+    }
+    on_vsync();
+}
+
+/* the driver's memory for 640x480 */
+void *frank_video_hires_memory(size_t n)
+{
+    static uint8_t mem[27168] __attribute__((aligned(16)));
+    return n <= sizeof(mem) ? mem : NULL;
+}
+#else
 static void __not_in_flash_func(on_line)(uint32_t out_line, psxv_line_t *line)
 {
     const source_t *s = &src_cur;
@@ -262,6 +351,7 @@ static void __not_in_flash_func(on_line)(uint32_t out_line, psxv_line_t *line)
     line->pixels = (const uint16_t *)pair;
     line->mode = PSXV_LINE_DOUBLE;
 }
+#endif
 
 void kv_init(void)
 {
@@ -269,8 +359,18 @@ void kv_init(void)
      * ring in the data islands: without it the sink saw no picture), then
      * this file's lines */
     frank_video_init();
+#if KV_PIO
+    hdmi_pio_set_row_callback(on_row);
+    if (!frank_video_set_mode(KV_OUT_W, KV_OUT_H))
+        panic("no 640x480");
+#else
     psxv_set_line_callback(on_line);
+#endif
+#if KV_PIO
+    psxv_set_vsync_callback(on_row_vsync);
+#else
     psxv_set_vsync_callback(on_vsync);
+#endif
 }
 
 
@@ -292,6 +392,9 @@ void kv_set_source(const uint8_t *frame, int w, int h)
     src_pending = true;
 }
 
+#if KV_PIO
+void kv_set_scanlines(int level) { (void)level; }
+#else
 static void dim(const uint16_t *from)
 {
     const uint32_t k = 32u - (uint32_t)scan_level * 3u; /* of 32: down to nearly black */
@@ -306,6 +409,7 @@ void kv_set_scanlines(int level)
     scan_level = level < 0 ? 0 : level > 10 ? 10 : level;
     dim(pal[pal_pending >= 0 ? pal_pending : pal_front]);
 }
+#endif
 
 void kv_pace(void)
 {
@@ -318,6 +422,15 @@ void kv_pace(void)
     }
 }
 
+#if KV_PIO
+void kv_set_palette(const uint8_t *rgb, int stride)
+{
+    for (int i = 0; i < 256; i++, rgb += stride)
+        src_rgb[i][0] = rgb[0], src_rgb[i][1] = rgb[1], src_rgb[i][2] = rgb[2];
+    if (!overlay || overlay_off)
+        frank_video_set_palette(&src_rgb[0][0], 3); /* (waits for the blank if one is pending) */
+}
+#else
 void kv_set_palette(const uint8_t *rgb, int stride)
 {
     while (pal_pending >= 0)
@@ -330,6 +443,7 @@ void kv_set_palette(const uint8_t *rgb, int stride)
     __dmb();
     pal_pending = n;
 }
+#endif
 
 void __not_in_flash_func(kv_hold_psram)(bool hold)
 {
@@ -360,15 +474,27 @@ void kv_set_source_split(const uint8_t *even, const uint8_t *odd, int h)
 
 void kv_show_overlay(const uint8_t *frame, const uint8_t *rgb, int stride)
 {
+#if KV_PIO
+    if (rgb && frame)
+        frank_video_set_palette(rgb, stride);
+#else
     if (rgb)
         for (int i = 0; i < 256; i++, rgb += stride)
             pal_ovr[i] = (uint16_t)((rgb[2] >> 3) << 10 | (rgb[1] >> 3) << 5 | rgb[0] >> 3);
+#endif
     __dmb();
     if (frame) {
         overlay_off = false;
         overlay = frame;
     } else {
+#if KV_PIO
+        const bool was = overlay && !overlay_off;
+#endif
         overlay_off = true; /* at the frame's end, with any new source */
+#if KV_PIO
+        if (was)
+            frank_video_set_palette(&src_rgb[0][0], 3);
+#endif
     }
 }
 

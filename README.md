@@ -18,12 +18,13 @@ game's files on the microSD card. Built on
 | FRANK Zero | `FZ` | built, not run |
 | FRANK Next rev A, rev B (the master) | `NA`, `NB` | built, not run |
 | Olimex RP2350pc | `OL` | built, not run |
+| Waveshare RP2350-PiZero | `Z0` | yes |
 
 The images are on the
 [releases page](https://github.com/rh1tech/frank-dk1/releases):
 `<board>_frank-dk1_2_00.uf2`. The keyboard and mouse go on the native USB
 port (its console on the UART), on the FRANK Nano and FRANK Zero on the
-PIO-USB port (the console on the native USB).
+PIO-USB port (the console on the native USB), on the PiZero on either port.
 
 ![Welcome screen](screenshots/welcome.png)
 ![Main menu](screenshots/main_menu.png)

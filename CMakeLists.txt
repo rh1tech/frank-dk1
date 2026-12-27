@@ -6,10 +6,10 @@
 # The engine (keeperfx/) is KeeperFX v1.4.0, GPL-2.0 (keeperfx/LICENSE).
 # The board code is frank-sdk's (the frank-sdk submodule).
 #
-# ./build.sh BOARD   (BOARD: M2 NA NB OL FN FZ; FRANK_SDK may point at another frank-sdk)
+# ./build.sh BOARD   (BOARD: M2 NA NB OL FN FZ Z0; FRANK_SDK may point at another frank-sdk)
 cmake_minimum_required(VERSION 3.19)
 
-set(DK_BOARDS M2 NA NB OL FN FZ)
+set(DK_BOARDS M2 NA NB OL FN FZ Z0)
 set(FRANK_BOARD "M2" CACHE STRING "Board: ${DK_BOARDS}")
 string(TOUPPER "${FRANK_BOARD}" FRANK_BOARD)
 if(NOT FRANK_BOARD IN_LIST DK_BOARDS)
@@ -138,9 +138,15 @@ set(KFX_FLASH_OFFSET 0x400000)
 target_compile_definitions(frank_dk1 PRIVATE FRANK_CPU_MHZ=378 FRANK_VREG=VREG_VOLTAGE_1_50
     FRANK_PSRAM_MHZ=66 FRANK_FLASH_MHZ=66)
 target_link_options(frank_dk1 PRIVATE -Wl,--wrap=frank_reboot_clean)
-# core 1's stack in the scratch bank nothing else uses
-target_compile_definitions(frank_dk1 PRIVATE FRANK_CORE1_STACK=4096
-    FRANK_CORE1_STACK_SECTION=".scratch_y.core1_stack")
+if(FRANK_HDMI_BACKEND STREQUAL "pio")
+    # Z0: the HDMI comes from the PIO, whose tables are in both scratch banks
+    # and whose 640x480 mode takes 27 KB more: a sheet of textures less for it
+    target_compile_definitions(frank_dk1 PRIVATE KV_PIO=1 OWN_SHEETS=1 FRANK_CORE1_STACK=2560)
+else()
+    # core 1's stack in the scratch bank nothing else uses
+    target_compile_definitions(frank_dk1 PRIVATE FRANK_CORE1_STACK=4096
+        FRANK_CORE1_STACK_SECTION=".scratch_y.core1_stack")
+endif()
 target_compile_definitions(frank_dk1 PRIVATE KFX_FLASH_OFFSET=${KFX_FLASH_OFFSET}u)
 target_link_options(frank_dk1 PRIVATE -Wl,--defsym=__kfx_flash_offset=${KFX_FLASH_OFFSET})
 frank_firmware(frank_dk1 NAME frank-dk1)

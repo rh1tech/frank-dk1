@@ -16,6 +16,11 @@
 extern "C" {
 #endif
 
+/* KV_PIO (CMakeLists.txt): HDMI from the PIO, not the HSTX (Z0) */
+#ifndef KV_PIO
+#define KV_PIO 0
+#endif
+
 #define KV_OUT_W 640
 #define KV_OUT_H 480
 

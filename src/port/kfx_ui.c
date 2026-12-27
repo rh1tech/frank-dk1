@@ -39,7 +39,9 @@ static bool in_game;              /* the game's settings are loaded */
 #define APPLIED(name) \
     static int get_##name(void) { return kfx_cfg.name; } \
     static void set_##name(int v) { kfx_cfg.name = v; kfx_cfg_apply(); }
+#if !KV_PIO /* (Z0: no scan lines) */
 APPLIED(scanlines)
+#endif
 APPLIED(mouse)
 APPLIED(mouse_invert)
 static bool playing(void) { return in_game; }
@@ -105,8 +107,10 @@ static const char *const mouse_opts[] = {"Normal", "Inverted"};
 #define CLOCK_HELP " From the next start; one that hangs comes back at the safe clocks."
 
 static const si_item_t picture[] = {
+#if !KV_PIO
     {"Scan lines", SI_INT, 0, 10, .get = get_scanlines, .set = set_scanlines,
      .help = "An old monitor's look in the dungeon: how dark each second line of the picture is. 0: none."},
+#endif
     {"FPS counter", SI_BOOL, .var = &kfx_cfg.show_fps, .help = "Pictures a second, top right, in the dungeon."},
 };
 

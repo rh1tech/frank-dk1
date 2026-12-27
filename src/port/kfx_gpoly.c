@@ -32,7 +32,9 @@
 #define SHEET 8192
 #define SHEETS 5
 #define TILES (SHEETS * 8)
-#define OWN_SHEETS 2
+#ifndef OWN_SHEETS
+#define OWN_SHEETS 2 /* (Z0: 1, CMakeLists.txt) */
+#endif
 #define HASH 128
 
 static uint8_t own_sheets[OWN_SHEETS * SHEET] __attribute__((section(".sram_bss.kgp_sheets"), aligned(4)));
