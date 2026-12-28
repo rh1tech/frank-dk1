@@ -60,8 +60,10 @@ static void __not_in_flash_func(core1_main)(void)
     }
 }
 
+uint32_t kfx_input_gap(void); /* fsdl2.c */
 static void cmd_stat(const char *args)
 {
+    printf("mouse: unread for %lu us at most\n", (unsigned long)kfx_input_gap());
     (void)args;
     printf("frames %lu, SRAM free %u\n", (unsigned long)kv_frame_count(), (unsigned)frank_sram_free());
     frank_heap_report();

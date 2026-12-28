@@ -84,6 +84,56 @@ static volatile uint32_t oph;           /* and their number */
 static volatile uint32_t stream_late;    /* odd rows shown not read */
 static volatile uint32_t stream_missing; /* (their words: all) */
 
+/* the pointer (kv_cursor_*) */
+typedef struct {
+    uint8_t px[KV_CURSOR_MAX];
+    int w, h;
+    uint8_t key;
+} cursor_t;
+static cursor_t cur[2];                 /* one shown, the other to change */
+static volatile int cur_i;              /* the one for the next frame */
+static volatile uint32_t cur_at;        /* x and y, 16 bits each, signed: written at once */
+static volatile bool cur_on;
+static volatile uint32_t cur_moves;     /* frames that show it at a new place */
+static volatile int cl_i;               /* as this frame shows it (w 0: not) */
+static int cl_x, cl_y, cl_w, cl_h;
+
+uint8_t *kv_cursor_begin(int w, int h)
+{
+    if (w <= 0 || h <= 0 || w * h > KV_CURSOR_MAX)
+        return NULL;
+    cur_i = cl_i; /* the next frame's as this one's, while the other is written */
+    __dmb();
+    return cur[cl_i ^ 1].px;
+}
+void kv_cursor_end(int w, int h, uint8_t key)
+{
+    const int i = cur_i ^ 1;
+    cur[i].w = w;
+    cur[i].h = h;
+    cur[i].key = key;
+    __dmb();
+    cur_i = i;
+}
+void kv_cursor_move(int x, int y) { cur_at = (uint32_t)(uint16_t)x | (uint32_t)(uint16_t)y << 16; }
+void kv_cursor_show(bool on) { cur_on = on; }
+uint32_t kv_cursor_moves(void) { return cur_moves; }
+
+/* at the vsync */
+static inline void cursor_latch(void)
+{
+    const uint32_t at = cur_at;
+    static uint32_t was;
+    if (at != was)
+        cur_moves = cur_moves + 1;
+    was = at;
+    cl_x = (int16_t)at;
+    cl_y = (int16_t)(at >> 16);
+    cl_i = cur_i;
+    cl_h = cur[cl_i].h;
+    cl_w = cur_on ? cur[cl_i].w : 0;
+}
+
 static inline bool in_psram(const uint8_t *p) { return (uintptr_t)p >= 0x11000000u && (uintptr_t)p < 0x12000000u; }
 
 /* core 1's main loop: odd rows read ahead, as far as the ring allows */
@@ -134,6 +184,19 @@ static inline void __not_in_flash_func(to_rgb)(uint32_t *dst, const uint32_t *sr
         dst[2 * i + 1] = p[(v >> 16) & 0xff] | (uint32_t)p[v >> 24] << 16;
     }
 }
+/* the pointer's row over a source row's colours */
+static inline void __not_in_flash_func(cursor_over)(uint32_t *line, int row, int width, const uint16_t *p)
+{
+    const int y = row - cl_y;
+    if (!cl_w || (unsigned)y >= (unsigned)cl_h)
+        return;
+    const uint8_t *s = cur[cl_i].px + y * cl_w, key = cur[cl_i].key;
+    uint16_t *d = (uint16_t *)line;
+    int i = cl_x < 0 ? -cl_x : 0, n = width - cl_x < cl_w ? width - cl_x : cl_w;
+    for (; i < n; i++)
+        if (s[i] != key)
+            d[cl_x + i] = p[s[i]];
+}
 #endif
 
 static void __not_in_flash_func(on_vsync)(void)
@@ -161,6 +224,7 @@ static void __not_in_flash_func(on_vsync)(void)
         ogen = ogen + 1;
         src_pending = false;
     }
+    cursor_latch();
     frames++;
 }
 
@@ -180,6 +244,30 @@ static const uint8_t *__not_in_flash_func(twice)(const uint8_t *row, bool again)
     return (const uint8_t *)wide;
 }
 
+/* the row with the pointer over it, in a buffer of its own (two in turn: the
+ * driver may still read the last) */
+static const uint8_t *__not_in_flash_func(with_cursor)(const uint8_t *line, int row, int scale)
+{
+    static uint32_t buf[2][KV_OUT_W / 4];
+    static int turn;
+    const int y = row - cl_y;
+    if (!cl_w || (unsigned)y >= (unsigned)cl_h)
+        return line;
+    uint32_t *b = buf[turn ^= 1];
+    const uint32_t *src = (const uint32_t *)line;
+    for (int i = 0; i < KV_OUT_W / 4; i++)
+        b[i] = src[i];
+    const uint8_t *s = cur[cl_i].px + y * cl_w, key = cur[cl_i].key;
+    uint8_t *d = (uint8_t *)b;
+    const int width = KV_OUT_W / scale;
+    int i = cl_x < 0 ? -cl_x : 0, n = width - cl_x < cl_w ? width - cl_x : cl_w;
+    for (; i < n; i++)
+        if (s[i] != key)
+            for (int k = 0; k < scale; k++)
+                d[(cl_x + i) * scale + k] = s[i];
+    return (const uint8_t *)b;
+}
+
 /* the same choices as on_line's (the HSTX) below; NULL: black */
 static const uint8_t *__not_in_flash_func(on_row)(uint32_t out_line)
 {
@@ -191,18 +279,19 @@ static const uint8_t *__not_in_flash_func(on_row)(uint32_t out_line)
         return twice(ovr + (out_line >> 1) * 320, out_line & 1);
     const uint32_t row = out_line - (uint32_t)s->top;
     if (hold && s->odd && s->w == KV_OUT_W && row < (uint32_t)s->h)
-        return s->frame + (row >> 1) * KV_OUT_W; /* the PSRAM unreadable: the even rows on both lines */
+        return with_cursor(s->frame + (row >> 1) * KV_OUT_W, (int)row, 1); /* the PSRAM unreadable: the even rows on both lines */
     if (!s->frame || (hold && in_psram(s->frame)))
         return NULL;
     if (s->w != KV_OUT_W || s->dbl) {
         if (row >= (uint32_t)s->h * 2)
             return NULL;
-        return s->dbl ? s->frame + (row >> 1) * KV_OUT_W : twice(s->frame + (row >> 1) * 320, row & 1);
+        return s->dbl ? with_cursor(s->frame + (row >> 1) * KV_OUT_W, (int)row, 1)
+                      : with_cursor(twice(s->frame + (row >> 1) * 320, row & 1), (int)(row >> 1), 2);
     }
     if (row >= (uint32_t)s->h)
         return NULL;
     if (!s->odd)
-        return s->frame + row * KV_OUT_W;
+        return with_cursor(s->frame + row * KV_OUT_W, (int)row, 1);
     const uint32_t prow = row >> 1;
     const uint8_t *src = s->frame + prow * KV_OUT_W; /* the even row */
     if (row & 1) {
@@ -217,7 +306,7 @@ static const uint8_t *__not_in_flash_func(on_row)(uint32_t out_line)
          * the blank, on_row_vsync) */
         oshown = prow;
     }
-    return src;
+    return with_cursor(src, (int)row, 1);
 }
 static void __not_in_flash_func(on_row_vsync)(void)
 {
@@ -257,6 +346,7 @@ static void __not_in_flash_func(on_line)(uint32_t out_line, psxv_line_t *line)
         uint32_t row = out_line - (uint32_t)s->top;
         if (row < (uint32_t)s->h) {
             to_rgb(dst, (const uint32_t *)(s->frame + (row >> 1) * KV_OUT_W), KV_OUT_W / 4, p);
+            cursor_over(dst, (int)row, KV_OUT_W, p);
             line->pixels = (const uint16_t *)dst;
             line->mode = PSXV_LINE_NATIVE;
             return;
@@ -284,6 +374,7 @@ static void __not_in_flash_func(on_line)(uint32_t out_line, psxv_line_t *line)
                     pair[2 * i] = p[v & 0xff] | (uint32_t)p[(v >> 8) & 0xff] << 16;
                     pair[2 * i + 1] = p[(v >> 16) & 0xff] | (uint32_t)p[v >> 24] << 16;
                 }
+                cursor_over(pair, (int)row, KV_OUT_W, p); /* (its even rows: the frame is 480 high) */
             }
             line->pixels = (const uint16_t *)pair;
             line->mode = PSXV_LINE_NATIVE;
@@ -314,11 +405,13 @@ static void __not_in_flash_func(on_line)(uint32_t out_line, psxv_line_t *line)
                 }
             }
             to_rgb(dst, src, KV_OUT_W / 4, p);
+            cursor_over(dst, (int)row, KV_OUT_W, p);
             line->pixels = (const uint16_t *)dst;
             line->mode = PSXV_LINE_NATIVE;
             return;
         }
         to_rgb(dst, src, KV_OUT_W / 4, p);
+        cursor_over(dst, (int)row, KV_OUT_W, p);
         line->pixels = (const uint16_t *)dst;
         line->mode = PSXV_LINE_NATIVE;
         return;
@@ -335,6 +428,7 @@ static void __not_in_flash_func(on_line)(uint32_t out_line, psxv_line_t *line)
         /* the second line of each row darker: every line its own buffer */
         const uint32_t *src = (const uint32_t *)(s->frame + (row2 >> 1) * 320);
         to_rgb(dst, src, 320 / 4, row2 & 1 ? pal_dim : p);
+        cursor_over(dst, (int)(row2 >> 1), 320, row2 & 1 ? pal_dim : p);
         line->pixels = (const uint16_t *)dst;
         line->mode = PSXV_LINE_DOUBLE;
         return;
@@ -347,6 +441,7 @@ static void __not_in_flash_func(on_line)(uint32_t out_line, psxv_line_t *line)
             pair[2 * i] = p[v & 0xff] | (uint32_t)p[(v >> 8) & 0xff] << 16;
             pair[2 * i + 1] = p[(v >> 16) & 0xff] | (uint32_t)p[v >> 24] << 16;
         }
+        cursor_over(pair, (int)(row2 >> 1), 320, p);
     }
     line->pixels = (const uint16_t *)pair;
     line->mode = PSXV_LINE_DOUBLE;
@@ -380,6 +475,7 @@ void kv_set_source(const uint8_t *frame, int w, int h)
 {
     while (src_pending)
         tight_loop_contents();
+    cur_on = false;
     int dbl = w == KV_OUT_W && h <= KV_OUT_H / 2;
     int out_h = (w == KV_OUT_W && !dbl) ? h : h * 2;
     src_next.frame = frame;
@@ -460,6 +556,7 @@ void kv_set_source_split(const uint8_t *even, const uint8_t *odd, int h)
 {
     while (src_pending)
         tight_loop_contents();
+    cur_on = false;
     src_next.frame = even;
     src_next.odd = odd;
     src_next.w = KV_OUT_W;

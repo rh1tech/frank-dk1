@@ -35,6 +35,7 @@
 #include "bflib_mouse.h"
 #include "bflib_render.h"
 #include "post_inc.h"
+extern void kfx_input_tick(void); // frank-dk1: fsdl2.c: the mouse read on time
 
 #ifdef __cplusplus
 extern "C" {
@@ -995,6 +996,9 @@ static inline TbResult LbSpriteDrawFastCpy(const char *sp,short sprWd,short sprH
 
 TbResult LbSpriteDraw(long x, long y, const struct TbSprite *spr)
 {
+#ifdef FRANK_DK1 // frank-dk1: the mouse read on time
+    kfx_input_tick();
+#endif
     struct TbSpriteDrawData spd;
     TbResult ret;
     SYNCDBG(19,"At (%ld,%ld)",x,y);
@@ -1644,6 +1648,9 @@ TbResult LbHugeSpriteDrawUsingScalingUpData(uchar *outbuf, int scanline, int out
 
     for (uint32_t h = 0; h < sprite->SHeight; h++)
     {
+#ifdef FRANK_DK1 // frank-dk1: the mouse read on time
+        kfx_input_tick();
+#endif
         if (ycurstep[1] != 0)
         {
             int ycur;

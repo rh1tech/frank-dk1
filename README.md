@@ -51,6 +51,10 @@ display, in the dungeon and in first person; 49 with the view zoomed all the
 way out; 53 at 378 MHz. The game's logic runs at its full 20 turns a second.
 A level loads in about 10 seconds, the game in about 11.
 
+The pointer is laid over the picture as it is sent out, not drawn into the
+game's frame: it follows the mouse at every display frame, also where the
+menus draw fewer pictures than that.
+
 ## Installing
 
 1. **The game's files.** Copy a KeeperFX 1.4.0 installation (`keeperfx.cfg`,

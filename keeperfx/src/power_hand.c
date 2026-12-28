@@ -1,3 +1,4 @@
+// Modified for frank-dk1 (RP2350 port), 2026. Changes are marked "frank-dk1:".
 /******************************************************************************/
 // Free implementation of Bullfrog's Dungeon Keeper strategy game.
 /******************************************************************************/
@@ -524,6 +525,7 @@ void remove_thing_from_limbo(struct Thing *thing)
     place_thing_in_mapwho(thing);
 }
 
+extern void kfx_pointer_sync(void); // frank-dk1: fsdl2.c
 void draw_power_hand(void)
 {
     SYNCDBG(17,"Starting");
@@ -541,6 +543,9 @@ void draw_power_hand(void)
     lbDisplay.DrawFlags = 0x00;
     if (player->view_type != PVT_DungeonTop)
         return;
+#ifdef FRANK_DK1 // frank-dk1: the hand where the mouse is now, not where it was when the frame began
+    kfx_pointer_sync();
+#endif
     // Color rendering array pointers used by draw_keepersprite()
     render_fade_tables = pixmap.fade_tables;
     render_ghost = pixmap.ghost;

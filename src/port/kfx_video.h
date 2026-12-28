@@ -74,6 +74,17 @@ uint32_t kv_stream_missing(void); /* the words of them not read */
 /* the source shown now (kv_set_source's arguments) */
 void kv_get_source(const uint8_t **frame, int *w, int *h);
 
+/* The pointer: composed over the lines as they are scanned out, so it moves
+ * at every frame of the display whatever the game's take (14 a second in the
+ * menus). Its picture: w x h palette indices, KEY see-through; false: too big
+ * (the caller draws it). Its place, in the source's pixels, is taken at the
+ * vsync. Off with every kv_set_source, until kv_cursor_show. */
+#define KV_CURSOR_MAX 2304
+uint8_t *kv_cursor_begin(int w, int h); /* the picture's memory (NULL: too big); then */
+void kv_cursor_end(int w, int h, uint8_t key);
+void kv_cursor_move(int x, int y);
+void kv_cursor_show(bool on);
+
 uint32_t kv_frame_count(void);
 void kv_wait_vsync(void);
 

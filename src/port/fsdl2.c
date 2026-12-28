@@ -89,6 +89,7 @@ int SDL_LockSurface(SDL_Surface *s) { s->locked++; return 0; }
 void SDL_UnlockSurface(SDL_Surface *s) { if (s->locked) s->locked--; }
 int SDL_SetColorKey(SDL_Surface *s, int flag, Uint32 key) { (void)s; (void)flag; (void)key; return 0; }
 
+void kfx_input_tick(void);
 int SDL_BlitSurface(SDL_Surface *src, const SDL_Rect *srcrect, SDL_Surface *dst, SDL_Rect *dstrect)
 {
     SDL_Rect sr = srcrect ? *srcrect : (SDL_Rect){0, 0, src->w, src->h};
@@ -105,8 +106,11 @@ int SDL_BlitSurface(SDL_Surface *src, const SDL_Rect *srcrect, SDL_Surface *dst,
         return 0;
     const uint8_t *s = (const uint8_t *)src->pixels + sr.y * src->pitch + sr.x;
     uint8_t *d = (uint8_t *)dst->pixels + dy * dst->pitch + dx;
-    for (int y = 0; y < sr.h; y++, s += src->pitch, d += dst->pitch)
+    for (int y = 0; y < sr.h; y++, s += src->pitch, d += dst->pitch) {
         memcpy(d, s, (size_t)sr.w);
+        if (!(y & 15))
+            kfx_input_tick();
+    }
     return 0;
 }
 
@@ -133,6 +137,8 @@ int kfx_mouse_invert;
 static volatile bool menu_req;
 /* the engine's pointer (bflib_mouse.cpp) */
 int LbMouseSetPosition(long x, long y);
+void kfx_input_tick(void);
+static void queue_drop_motion(void);
 
 /* ---- the window ---- */
 struct SDL_Window {
@@ -317,8 +323,8 @@ static void present(SDL_Window *win)
          * frame is never shown in parts: at 60 frames a second if they are
          * ready in time. One that took longer goes out at once. */
         static uint32_t shown_at;
-        if (kv_frame_count() == shown_at)
-            kv_wait_vsync();
+        while (kv_frame_count() == shown_at)
+            kfx_input_tick();
         shown_at = kv_frame_count();
         memcpy(frame_show, frame_draw, (size_t)win->w * (size_t)win->h);
         if (kfx_cfg.show_fps)
@@ -328,6 +334,7 @@ static void present(SDL_Window *win)
     } else if (frame_big) {
         uint8_t *odd = frame_odd ? kv_uncached(frame_odd) : NULL;
         for (int y = 0; y < win->h / 2; y++) {
+            kfx_input_tick();
             memcpy(vbuf + y * 640, frame_big + 2 * y * 640, 640);
             if (!odd)
                 continue;
@@ -384,8 +391,13 @@ static void menu(SDL_Window *win)
     printf("menu: closed\n");
 }
 
+static bool pointer_in_frame;
+void kfx_pointer_in_frame(void) { pointer_in_frame = true; }
+
 int SDL_UpdateWindowSurface(SDL_Window *win)
 {
+    const bool pointer = pointer_in_frame;
+    pointer_in_frame = false;
     kfx_render_frame++;
     if (kfx_progress_flip()) {
         /* the level's first frame: what the mouse did while it loaded is
@@ -396,6 +408,7 @@ int SDL_UpdateWindowSurface(SDL_Window *win)
             uint8_t db;
             frank_input_poll();
             (void)frank_input_mouse(&ddx, &ddy, &dw, &db);
+            queue_drop_motion();
             mouse_x = win->w / 2;
             mouse_y = win->h / 2;
             LbMouseSetPosition(mouse_x, mouse_y);
@@ -421,6 +434,7 @@ int SDL_UpdateWindowSurface(SDL_Window *win)
         menu(win);
     }
     present(win);
+    kv_cursor_show(pointer);
     return 0;
 }
 
@@ -529,6 +543,179 @@ static void push(const SDL_Event *ev)
         evq[evq_tail++ % EVQ] = *ev;
 }
 
+/* The pointer as it is shown (kfx_video.c, over the picture at scan-out):
+ * where the engine has it (base), and what the mouse has moved since
+ * (moved: the motion events still in the queue). */
+static int base_x, base_y, moved_x, moved_y, hot_x, hot_y;
+static void pointer_show(void)
+{
+    int x = base_x + moved_x, y = base_y + moved_y;
+    x = x < 0 ? 0 : x >= window.w ? window.w - 1 : x;
+    y = y < 0 ? 0 : y >= window.h ? window.h - 1 : y;
+    kv_cursor_move(x - hot_x, y - hot_y);
+}
+
+/* the engine's pointer moved, or has another hot spot (bflib_mspointer.cpp) */
+void kfx_pointer_at(int x, int y, int hx, int hy)
+{
+    base_x = x;
+    base_y = y;
+    hot_x = hx;
+    hot_y = hy;
+    pointer_show();
+}
+
+/* the bench: a mouse moved to the right, a count each ms (kfx_harness.c) */
+static uint32_t glide_ms, glide_t;
+void kfx_inject_glide(uint32_t ms)
+{
+    glide_t = time_us_32();
+    glide_ms = ms;
+}
+
+/* The mouse, into the event queue */
+static void mouse_events(void)
+{
+    SDL_Event ev;
+    int dx, dy, wheel;
+    uint8_t buttons;
+    bool any = frank_input_mouse(&dx, &dy, &wheel, &buttons);
+    if (glide_ms) { /* the bench's hand */
+        const uint32_t now = time_us_32(), ms = (now - glide_t) / 1000u;
+        if (ms) {
+            dx += (int)ms;
+            glide_t += ms * 1000u;
+            glide_ms = ms >= glide_ms ? 0 : glide_ms - ms;
+            any = true;
+        }
+    }
+    if (any) {
+        /* frank-sdk turns the USB mouse's up and down over (for games that
+         * steer with it): back, so the pointer follows the hand (as
+         * frank-diablo's "mouseinvert", on by default) */
+        if (!kfx_mouse_invert)
+            dy = -dy;
+        static bool entered;
+        if (!entered) { /* a mouse: in the window from now on */
+            memset(&ev, 0, sizeof(ev));
+            ev.window.type = SDL_WINDOWEVENT;
+            ev.window.event = SDL_WINDOWEVENT_ENTER;
+            push(&ev);
+            entered = true;
+        }
+        {
+            /* the speed, the fractions kept (frank-diablo's way) */
+            static int rx, ry;
+            rx += dx * kfx_mouse_speed;
+            ry += dy * kfx_mouse_speed;
+            dx = rx / 100;
+            dy = ry / 100;
+            rx -= dx * 100;
+            ry -= dy * 100;
+        }
+        if (dx || dy) {
+            mouse_x += dx;
+            mouse_y += dy;
+            /* kept on the screen */
+            if (mouse_x < 0) mouse_x = 0;
+            if (mouse_y < 0) mouse_y = 0;
+            if (mouse_x >= window.w) mouse_x = window.w - 1;
+            if (mouse_y >= window.h) mouse_y = window.h - 1;
+            moved_x += dx;
+            moved_y += dy;
+            memset(&ev, 0, sizeof(ev));
+            ev.motion.type = SDL_MOUSEMOTION;
+            ev.motion.x = mouse_x;
+            ev.motion.y = mouse_y;
+            ev.motion.xrel = dx;
+            ev.motion.yrel = dy;
+            SDL_Event *last = &evq[(evq_tail - 1) % EVQ];
+            if (evq_tail != evq_head && last->type == SDL_MOUSEMOTION) { /* one with the last */
+                last->motion.x = mouse_x;
+                last->motion.y = mouse_y;
+                last->motion.xrel += dx;
+                last->motion.yrel += dy;
+            } else if (evq_tail - evq_head < EVQ) {
+                push(&ev);
+            } else {
+                moved_x -= dx;
+                moved_y -= dy;
+            }
+            pointer_show();
+        }
+        /* frank_input: bit 0 left, 1 right, 2 middle */
+        static const uint8_t sdl_button[3] = {SDL_BUTTON_LEFT, SDL_BUTTON_RIGHT, SDL_BUTTON_MIDDLE};
+        uint8_t changed = buttons ^ mouse_buttons;
+        for (int b = 0; b < 3; b++) {
+            if (!(changed & (1u << b)))
+                continue;
+            memset(&ev, 0, sizeof(ev));
+            ev.button.type = (buttons & (1u << b)) ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP;
+            ev.button.button = sdl_button[b];
+            ev.button.state = (buttons >> b) & 1;
+            ev.button.x = mouse_x;
+            ev.button.y = mouse_y;
+            push(&ev);
+        }
+        mouse_buttons = buttons;
+        if (wheel) {
+            memset(&ev, 0, sizeof(ev));
+            ev.wheel.type = SDL_MOUSEWHEEL;
+            ev.wheel.y = wheel;
+            push(&ev);
+        }
+    }
+}
+
+/* The mouse read between the frame's parts, 2 ms apart at most: its reports
+ * come one for each request, and one is requested when the last was taken.
+ * Read once a frame, each was a frame old, and the pointer trailed the hand
+ * (the menus: 14 frames a second). Not while the queue is read, nor from
+ * within itself. */
+static uint32_t tick_last, tick_gap;
+void kfx_input_tick(void)
+{
+    static bool busy;
+    const uint32_t now = time_us_32();
+    if (busy || now - tick_last < 2000)
+        return;
+    busy = true;
+    if (now - tick_last > tick_gap)
+        tick_gap = now - tick_last;
+    tick_last = now;
+    frank_input_poll();
+    mouse_events();
+    busy = false;
+}
+
+/* the longest the mouse went unread since the last call, in us (~C stat~) */
+uint32_t kfx_input_gap(void)
+{
+    const uint32_t g = tick_gap;
+    tick_gap = 0;
+    return g;
+}
+
+static void queue_drop_motion(void)
+{
+    for (unsigned i = evq_head; i != evq_tail; i++)
+        if (evq[i % EVQ].type == SDL_MOUSEMOTION)
+            evq[i % EVQ].motion.xrel = evq[i % EVQ].motion.yrel = 0;
+    moved_x = moved_y = 0;
+}
+
+/* The motion still in the queue given to the engine now: for what it draws
+ * at the pointer (the hand and what it holds), late in the frame. */
+void kfx_pointer_sync(void)
+{
+    kfx_input_tick();
+    const int x = moved_x, y = moved_y;
+    if (!x && !y)
+        return;
+    queue_drop_motion();
+    LbMouseSetPosition(base_x + x, base_y + y);
+}
+
 /* the console too: ~BOOT~ and ~C ...~ reach the board while the game runs
  * (its loop polls the events every frame), and the watchdog is fed */
 static void gather(void)
@@ -542,6 +729,7 @@ static void gather(void)
     kfx_music_poll(); /* the music's ring topped up from the card */
     frank_prof_dump_if_done(); /* "~C prof US~": the samples, when taken */
     frank_input_poll();
+    tick_last = time_us_32();
     kfx_cfg_dvi_check(); /* DEL at power-on: the sound off HDMI */
     static uint32_t pads_was;
     const uint32_t pads = kfx_ui_pads();
@@ -576,70 +764,7 @@ static void gather(void)
         ev.key.keysym.mod = k.modifiers;
         push(&ev);
     }
-    int dx, dy, wheel;
-    uint8_t buttons;
-    if (frank_input_mouse(&dx, &dy, &wheel, &buttons)) {
-        /* frank-sdk turns the USB mouse's up and down over (for games that
-         * steer with it): back, so the pointer follows the hand (as
-         * frank-diablo's "mouseinvert", on by default) */
-        if (!kfx_mouse_invert)
-            dy = -dy;
-        static bool entered;
-        if (!entered) { /* a mouse: in the window from now on */
-            memset(&ev, 0, sizeof(ev));
-            ev.window.type = SDL_WINDOWEVENT;
-            ev.window.event = SDL_WINDOWEVENT_ENTER;
-            push(&ev);
-            entered = true;
-        }
-        {
-            /* the speed, the fractions kept (frank-diablo's way) */
-            static int rx, ry;
-            rx += dx * kfx_mouse_speed;
-            ry += dy * kfx_mouse_speed;
-            dx = rx / 100;
-            dy = ry / 100;
-            rx -= dx * 100;
-            ry -= dy * 100;
-        }
-        if (dx || dy) {
-            mouse_x += dx;
-            mouse_y += dy;
-            /* kept on the screen */
-            if (mouse_x < 0) mouse_x = 0;
-            if (mouse_y < 0) mouse_y = 0;
-            if (mouse_x >= window.w) mouse_x = window.w - 1;
-            if (mouse_y >= window.h) mouse_y = window.h - 1;
-            memset(&ev, 0, sizeof(ev));
-            ev.motion.type = SDL_MOUSEMOTION;
-            ev.motion.x = mouse_x;
-            ev.motion.y = mouse_y;
-            ev.motion.xrel = dx;
-            ev.motion.yrel = dy;
-            push(&ev);
-        }
-        /* frank_input: bit 0 left, 1 right, 2 middle */
-        static const uint8_t sdl_button[3] = {SDL_BUTTON_LEFT, SDL_BUTTON_RIGHT, SDL_BUTTON_MIDDLE};
-        uint8_t changed = buttons ^ mouse_buttons;
-        for (int b = 0; b < 3; b++) {
-            if (!(changed & (1u << b)))
-                continue;
-            memset(&ev, 0, sizeof(ev));
-            ev.button.type = (buttons & (1u << b)) ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP;
-            ev.button.button = sdl_button[b];
-            ev.button.state = (buttons >> b) & 1;
-            ev.button.x = mouse_x;
-            ev.button.y = mouse_y;
-            push(&ev);
-        }
-        mouse_buttons = buttons;
-        if (wheel) {
-            memset(&ev, 0, sizeof(ev));
-            ev.wheel.type = SDL_MOUSEWHEEL;
-            ev.wheel.y = wheel;
-            push(&ev);
-        }
-    }
+    mouse_events();
 }
 
 /* ---- the test harness's input (kfx_harness.c): into the same queue ---- */
@@ -744,6 +869,10 @@ int SDL_PollEvent(SDL_Event *ev)
         gather();
     if (evq_head == evq_tail)
         return 0;
+    if (evq[evq_head % EVQ].type == SDL_MOUSEMOTION) {
+        moved_x -= evq[evq_head % EVQ].motion.xrel;
+        moved_y -= evq[evq_head % EVQ].motion.yrel;
+    }
     if (ev)
         *ev = evq[evq_head % EVQ];
     evq_head++;

@@ -17,6 +17,7 @@
 #include "globals.h"
 #include "bflib_basics.h"
 #include "bflib_mouse.h"
+#include "kfx_video.h"
 #include "bflib_video.h"
 #include "frontend.h"
 #include "game_legacy.h"
@@ -118,6 +119,20 @@ static void cmd_keyup(const char *args)
     int sym = words(args, w, 1) ? key_of(w[0]) : -1;
     if (sym >= 0)
         kfx_inject_key(sym, false);
+}
+
+/* The pointer's places are counted from the command to the next one (0: just
+ * the count) */
+void kfx_inject_glide(uint32_t ms);
+uint32_t kv_cursor_moves(void);
+static void cmd_glide(const char *args)
+{
+    static uint32_t moves, frames;
+    printf("GLIDE pointer at %lu new places in %lu frames shown\n", (unsigned long)(kv_cursor_moves() - moves), (unsigned long)(kv_frame_count() - frames));
+    moves = kv_cursor_moves();
+    frames = kv_frame_count();
+    kfx_inject_mouse_on();
+    kfx_inject_glide((uint32_t)atoi(args));
 }
 
 static void cmd_mouse(const char *args)
@@ -244,6 +259,7 @@ void kfx_harness_init(void)
     frank_console_add("key", cmd_key, "NAME [MS]: a key pressed (harness)");
     frank_console_add("keydown", cmd_keydown, "NAME: a key held (harness)");
     frank_console_add("keyup", cmd_keyup, "NAME: a key let go (harness)");
+    frank_console_add("glide", cmd_glide, "MS: a mouse moved to the right, a count each ms; the places the pointer was shown at (harness)");
     frank_console_add("mouse", cmd_mouse, "X Y: the game's pointer there (harness)");
     frank_console_add("click", cmd_click, "[l|r|m] [X Y]: a click (harness)");
     frank_console_add("wheel", cmd_wheel, "N: wheel notches (harness)");

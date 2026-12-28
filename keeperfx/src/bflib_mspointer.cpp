@@ -1,3 +1,4 @@
+// Modified for frank-dk1 (RP2350 port), 2026. Changes are marked "frank-dk1:".
 /******************************************************************************/
 // Bullfrog Engine Emulation Library - for use to remake classic games like
 // Syndicate Wars, Magic Carpet or Dungeon Keeper.
@@ -21,6 +22,7 @@
 #include "bflib_mspointer.hpp"
 
 #include <string.h>
+#include <stdlib.h>
 #include <stdio.h>
 
 #include "bflib_basics.h"
@@ -117,6 +119,51 @@ static long PointerDraw(long x, long y, const struct TbSprite *spr, TbPixel *out
     };
     return LbSpriteDrawUsingScalingUpDataSolidLR(outbuf, scanline, lbDisplay.MouseWindowHeight, xstep, ystep, &buffer);
 }
+
+#ifdef FRANK_DK1 // frank-dk1: the pointer is shown over the picture at scan-out (kfx_video.c), not drawn into the frame
+extern "C" {
+#include "kfx_video.h"
+void kfx_pointer_at(int x, int y, int hx, int hy);
+void kfx_pointer_in_frame(void);
+}
+static bool kfx_cursor; // it has the sprite; false: too big, drawn into the frame as before
+
+// The sprite drawn on two grounds: what differs is see-through
+static void kfx_cursor_picture(const struct TbSprite *spr)
+{
+    const int w = scale_ui_value_lofi(spr->SWidth), h = scale_ui_value_lofi(spr->SHeight);
+    TbPixel *px = kv_cursor_begin(w, h);
+    kfx_cursor = false;
+    if (px == NULL)
+    {
+        JUSTLOG("Pointer %dx%d drawn into the frame",w,h);
+        return;
+    }
+    const int pitch = w + 1, n = pitch * (h + 1);
+    TbPixel *a = (TbPixel *)malloc(2 * n);
+    if (a == NULL)
+        return;
+    TbPixel *b = a + n;
+    memset(a, 0, n);
+    memset(b, 255, n);
+    PointerDraw(0, 0, spr, a, pitch);
+    PointerDraw(0, 0, spr, b, pitch);
+    bool used[256] = {false};
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++)
+            if (a[y * pitch + x] == b[y * pitch + x])
+                used[a[y * pitch + x]] = true;
+    int key = 0;
+    while (key < 255 && used[key])
+        key++;
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++)
+            px[y * w + x] = a[y * pitch + x] == b[y * pitch + x] ? a[y * pitch + x] : (TbPixel)key;
+    free(a);
+    kv_cursor_end(w, h, (uint8_t)key);
+    kfx_cursor = true;
+}
+#endif
 
 // Methods
 
@@ -221,6 +268,9 @@ void LbI_PointerHandler::Initialise(const struct TbSprite *spr, struct TbPoint *
     this->spr_offset = noffset;
     ClipHotspot();
     this->is_active = true;
+#ifdef FRANK_DK1 // frank-dk1: shown at scan-out
+    kfx_cursor_picture(spr);
+#endif
     NewMousePos();
     this->needs_redraw = false;
     LbScreenSurfaceBlit(&surf2, this->draw_pos_x, this->draw_pos_y, &rect_1038, 0x10|0x02);
@@ -275,6 +325,9 @@ void LbI_PointerHandler::NewMousePos(void)
 {
     this->draw_pos_x = position->x - scale_ui_value_lofi(spr_offset->x);
     this->draw_pos_y = position->y - scale_ui_value_lofi(spr_offset->y);
+#ifdef FRANK_DK1 // frank-dk1: shown at scan-out
+    kfx_pointer_at(position->x, position->y, scale_ui_value_lofi(spr_offset->x), scale_ui_value_lofi(spr_offset->y));
+#endif
     int dstwidth;
     int dstheight;
     dstwidth = scale_ui_value_lofi(sprite->SWidth);
@@ -319,6 +372,13 @@ bool LbI_PointerHandler::OnMove(void)
 void LbI_PointerHandler::OnBeginSwap(void)
 {
     std::lock_guard<std::mutex> guard(lock);
+#ifdef FRANK_DK1 // frank-dk1: shown at scan-out
+    if (kfx_cursor)
+    {
+        kfx_pointer_in_frame();
+        return;
+    }
+#endif
     if ( lbPointerAdvancedDraw )
     {
         Backup(false);

@@ -1,3 +1,4 @@
+// Modified for frank-dk1 (RP2350 port), 2026. Changes are marked "frank-dk1:".
 /******************************************************************************/
 // Free implementation of Bullfrog's Dungeon Keeper strategy game.
 /******************************************************************************/
@@ -39,6 +40,7 @@
 
 #include "keeperfx.hpp"
 #include "post_inc.h"
+extern void kfx_input_tick(void); // frank-dk1: fsdl2.c: the mouse read on time
 
 #ifdef __cplusplus
 extern "C" {
@@ -160,6 +162,9 @@ TbBool copy_raw8_image_buffer(unsigned char *dst_buf,const int scanline,const in
   int dhstart = sph;
   for (sh=0; sh<src_height; sh++)
   {
+#ifdef FRANK_DK1 // frank-dk1: the mouse read on time
+      kfx_input_tick();
+#endif
       int dhend = sph + (dst_height * (sh + 1) / src_height);
       const unsigned char* src = src_buf + sh * src_width;
       // make for(k=0;k<dhend-dhstart;k++) but restrict k to draw area

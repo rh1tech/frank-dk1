@@ -1,3 +1,4 @@
+// Modified for frank-dk1 (RP2350 port), 2026. Changes are marked "frank-dk1:".
 /******************************************************************************/
 // Bullfrog Engine Emulation Library - for use to remake classic games like
 // Syndicate Wars, Magic Carpet or Dungeon Keeper.
@@ -33,6 +34,7 @@
 #include "bflib_mouse.h"
 #include "bflib_render.h"
 #include "post_inc.h"
+extern void kfx_input_tick(void); // frank-dk1: fsdl2.c: the mouse read on time
 
 #ifdef __cplusplus
 extern "C" {
@@ -1239,6 +1241,9 @@ TbResult LbSpriteDrawUsingScalingDownDataSolidLR(uchar *outbuf, int scanline, in
  */
 TbResult LbSpriteDrawUsingScalingData(long posx, long posy, const struct TbSourceBuffer * src_buf)
 {
+#ifdef FRANK_DK1 // frank-dk1: the mouse read on time
+    kfx_input_tick();
+#endif
     SYNCDBG(17,"Drawing at (%ld,%ld)",posx,posy);
     int32_t *xstep;
     int32_t *ystep;

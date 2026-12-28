@@ -412,6 +412,7 @@ struct BasicQ *buckets[BUCKETS_COUNT];
 // frank-dk1: a bit for each bucket in use, in SRAM: the 16 KB of buckets in the PSRAM
 // are neither cleared nor read through each frame
 #define SRAM_BSS(name) __attribute__((section(".sram_bss." name)))
+extern void kfx_input_tick(void); // frank-dk1: fsdl2.c
 static unsigned long bucket_used[(BUCKETS_COUNT + 31) / 32] SRAM_BSS("bucket_used");
 #define BUCKET_IS_USED(i) ((bucket_used[(unsigned)(i) >> 5] >> ((i) & 31)) & 1)
 #define BUCKET_FIRST(i) (BUCKET_IS_USED(i) ? buckets[i] : NULL)
@@ -6718,6 +6719,9 @@ static void display_drawlist(void) // Draws isometric and 1st person view. Not f
     for (bucket_num = BUCKETS_COUNT-1; bucket_num > 0; bucket_num--)
 #endif
     {
+#ifdef FRANK_DK1 // frank-dk1: the mouse read on time
+        kfx_input_tick();
+#endif
         for (item.b = BUCKET_FIRST(bucket_num); item.b != NULL; item.b = item.b->next)
         {
             //JUSTLOG("%d",(int)item.b->kind);
@@ -7182,6 +7186,9 @@ static void display_fast_drawlist(struct Camera *cam) // Draws frontview only. N
     for (bucket_num = BUCKETS_COUNT-1; bucket_num >= 0; bucket_num--)
 #endif
     {
+#ifdef FRANK_DK1 // frank-dk1: the mouse read on time
+        kfx_input_tick();
+#endif
         for (item.b = BUCKET_FIRST(bucket_num); item.b != NULL; item.b = item.b->next)
         {
             switch (item.b->kind)
