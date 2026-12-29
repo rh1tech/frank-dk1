@@ -103,7 +103,7 @@ the game, Settings, Restart (asked twice). In Settings:
   welcome screen on or off.
 
 New clocks start with the next boot. If the board does not come up with them,
-it returns to the safe ones (378 / 66 / 66 MHz) by itself. Del held at
+it returns to the safe ones (504 / 66 / 66 MHz) by itself. Del held at
 power-on brings back DVI, the board's own sound output and the default clocks.
 The settings are in `/frank-dk1.ini` on the card, the volumes in the game's
 own settings.

@@ -3,7 +3,7 @@
  * lines in frank-dk1.ini at the root of the SD card. Without one, 1.03's
  * /keeper/frank.cfg is read.
  *
- * The clocks: the image starts at the safe ones, 378 / 66 / 66 MHz (CPU,
+ * The clocks: the image starts at the safe ones, 504 / 66 / 66 MHz (CPU,
  * PSRAM, flash). The settings' ones (504 MHz and the board's own top memory
  * speeds by default) are put to work here, before the picture and the sound
  * start, and the PSRAM is tested at them. A clock that does not work must not
@@ -138,7 +138,7 @@ void kfx_cfg_default_clocks(void) {
 }
 
 static void safe_clocks(void) {
-    kfx_cfg.cpu_mhz = CFG_CPU_SAFE;
+    kfx_cfg.cpu_mhz = CFG_CPU_MHZ;   // not 378: many TVs take no HDMI from it
     kfx_cfg.psram_mhz = kfx_cfg.flash_mhz = CFG_MEM_SAFE;
 }
 

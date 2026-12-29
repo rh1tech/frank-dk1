@@ -30,7 +30,7 @@ extern kfx_cfg_t kfx_cfg;
 extern bool kfx_clocks_reverted;      /* the last start with the chosen clocks failed */
 
 #define CFG_CPU_MHZ 504
-#define CFG_CPU_SAFE 378
+#define CFG_CPU_SAFE 378   /* the slower one offered; the safe start is 504 (many TVs take no HDMI from 378) */
 #define CFG_MEM_SAFE 66
 
 /* read, or the defaults without a card */

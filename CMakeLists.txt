@@ -132,10 +132,10 @@ target_link_libraries(frank_dk1 frank_video frank_audio frank_storage frank_inpu
 # the flash mirror of the game's files (src/port/kfx_flash.c): above the
 # firmware, below frank-kickstart's sectors (0xFBF000 on)
 set(KFX_FLASH_OFFSET 0x400000)
-# The image starts at the safe clocks, 378 / 66 / 66 MHz (CPU / PSRAM /
+# The image starts at the safe clocks, 504 / 66 / 66 MHz (CPU / PSRAM /
 # flash); the settings' ones (504 and the board's own top memory speeds) are
 # put to work at the start (src/port/kfx_cfg.c)
-target_compile_definitions(frank_dk1 PRIVATE FRANK_CPU_MHZ=378 FRANK_VREG=VREG_VOLTAGE_1_50
+target_compile_definitions(frank_dk1 PRIVATE FRANK_CPU_MHZ=504 FRANK_VREG=VREG_VOLTAGE_1_65
     FRANK_PSRAM_MHZ=66 FRANK_FLASH_MHZ=66)
 target_link_options(frank_dk1 PRIVATE -Wl,--wrap=frank_reboot_clean)
 if(FRANK_HDMI_BACKEND STREQUAL "pio")
